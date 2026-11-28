@@ -86,7 +86,6 @@ drawCanvas.addEventListener("pointerdown", (e) => {
 drawCanvas.addEventListener("pointermove", (e) => {
   if (!isDrawing) return;
   if (tool === "select") return;
-      ctx.lineWidth = document.getElementById("brushSize").value;
   // Use coalesced events if available for higher-precision stylus/mouse tracking
   const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
   for (const ev of events) {
@@ -99,6 +98,7 @@ drawCanvas.addEventListener("pointermove", (e) => {
     points.push({
       x: prev.x + (raw.x - prev.x) * smoothFactor,
       y: prev.y + (raw.y - prev.y) * smoothFactor
+          ctx.lineWidth = document.getElementById("brushSize").value;
     });
   }
 
