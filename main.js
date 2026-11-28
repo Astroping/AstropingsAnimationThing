@@ -41,24 +41,6 @@ let points = [];
 ctx.lineCap = "round";
 ctx.lineJoin = "round";
 
-const brushSizeInput = document.getElementById("brushSize");
-const brushCursor = document.getElementById("brushCursor");
-
-function updateBrushCursorSize() {
-  const scale = drawCanvas.getBoundingClientRect().width / drawCanvas.width;
-  const size = Number(brushSizeInput.value) * scale;
-  brushCursor.style.width = `${size}px`;
-  brushCursor.style.height = `${size}px`;
-}
-
-brushSizeInput.addEventListener("input", updateBrushCursorSize);
-window.addEventListener("resize", updateBrushCursorSize);
-drawCanvas.addEventListener("pointerenter", () => {
-  if (tool !== "select") brushCursor.hidden = false;
-  updateBrushCursorSize();
-});
-drawCanvas.addEventListener("pointerleave", () => { brushCursor.hidden = true; });
-
 // --- 1. Drawing Logic (Mouse, Touch & Stylus) ---
 drawCanvas.addEventListener("pointerdown", (e) => {
   if (playTimer) return;
@@ -68,10 +50,11 @@ drawCanvas.addEventListener("pointerdown", (e) => {
   drawCanvas.setPointerCapture(e.pointerId);
 
   const pt = getCoords(e);
-  points = [pt, pt]; // Duplicate start point so dots/short taps still render
+  const size = Number(brushSizeInput.value);
+  points = [{ ...pt, size }, { ...pt, size }];
+
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.lineWidth = document.getElementById("brushSize").value;
 
   if (tool === "eraser") {
     ctx.globalCompositeOperation = "destination-out";
@@ -86,19 +69,19 @@ drawCanvas.addEventListener("pointerdown", (e) => {
 drawCanvas.addEventListener("pointermove", (e) => {
   if (!isDrawing) return;
   if (tool === "select") return;
+
   // Use coalesced events if available for higher-precision stylus/mouse tracking
   const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
   for (const ev of events) {
     const raw = getCoords(ev);
     const prev = points[points.length - 1];
-      
 
     // Light input stabilization (0.55 = balanced smoothing, lower = stronger pull)
     const smoothFactor = 0.55;
     points.push({
       x: prev.x + (raw.x - prev.x) * smoothFactor,
-      y: prev.y + (raw.y - prev.y) * smoothFactor
-          ctx.lineWidth = document.getElementById("brushSize").value;
+      y: prev.y + (raw.y - prev.y) * smoothFactor,
+      size: Number(brushSizeInput.value)
     });
   }
 
@@ -123,18 +106,26 @@ function renderSmoothStroke() {
 
   if (points.length < 2) return;
 
-  ctx.beginPath();
-  ctx.moveTo(points[0].x, points[0].y);
+  let segmentStart = points[0];
 
   for (let i = 1; i < points.length - 1; i++) {
-    const midX = (points[i].x + points[i + 1].x) / 2;
-    const midY = (points[i].y + points[i + 1].y) / 2;
-    ctx.quadraticCurveTo(points[i].x, points[i].y, midX, midY);
+    const midpoint = {
+      x: (points[i].x + points[i + 1].x) / 2,
+      y: (points[i].y + points[i + 1].y) / 2
+    };
+    ctx.beginPath();
+    ctx.moveTo(segmentStart.x, segmentStart.y);
+    ctx.quadraticCurveTo(points[i].x, points[i].y, midpoint.x, midpoint.y);
+    ctx.lineWidth = points[i].size;
+    ctx.stroke();
+    segmentStart = midpoint;
   }
 
-  // Connect to the final point
   const last = points[points.length - 1];
+  ctx.beginPath();
+  ctx.moveTo(segmentStart.x, segmentStart.y);
   ctx.lineTo(last.x, last.y);
+  ctx.lineWidth = last.size;
   ctx.stroke();
 }
 
@@ -347,7 +338,9 @@ drawCanvas.addEventListener("pointerleave", () => {
 });
 
 // Resize the ring immediately if you adjust the slider or use the scroll wheel
-brushSizeInput.addEventListener("input", () => updateBrushCursor());
+brushSizeInput.addEventListener("input", () => {
+  updateBrushCursor();
+});
 drawCanvas.addEventListener("wheel", (e) => {
   e.preventDefault();
   const step = e.deltaY < 0 ? 1 : -1;
