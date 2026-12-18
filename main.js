@@ -286,12 +286,17 @@ document.getElementById("playBtn").onclick = (e) => {
   if (playTimer) {
     clearInterval(playTimer);
     playTimer = null;
+    bgAudio?.pause();
     e.target.textContent = "Play";
     loadFrame(currentFrame);
   } else {
     saveCurrentFrame();
     onionCtx.clearRect(0, 0, onionCanvas.width, onionCanvas.height);
     e.target.textContent = "Stop";
+    if (bgAudio?.src) {
+      if (bgAudio.ended) bgAudio.currentTime = 0;
+      bgAudio.play().catch(() => {});
+    }
     const fps = Math.max(1, Number(document.getElementById("fpsInput").value) || 12);
     playTimer = setInterval(() => {
       loadFrame((currentFrame + 1) % frames.length);
@@ -580,25 +585,6 @@ function commitSelection() {
   baseImageData = null;
 }
 
-const audioUploadBtn = document.getElementById('audioUploadBtn');
-const audioInput = document.getElementById('audioInput');
-const audioFileName = document.getElementById('audioFileName');
-
-let bgAudio = null; // Stores your loaded Audio object
-
-// 1. Trigger the hidden file input
-audioUploadBtn.addEventListener('click', () => audioInput.click());
-
-// 2. Load the chosen audio file
-audioInput.addEventListener('change', (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-
-  const url = URL.createObjectURL(file);
-  bgAudio = new Audio(url);
-  audioFileName.textContent = file.name;
-});
-
 const settingsBtn = document.getElementById('settingsBtn');
 const settingsDiv = document.getElementById('settings-header');
 const closeSettingsBtn = document.getElementById('closeSettingsBtn');
@@ -672,104 +658,58 @@ textColorPicker.addEventListener('input', () => {
   }
 });
 
-const vizCanvas = document.getElementById('audioVisualizer');
-const vizCtx = vizCanvas.getContext('2d');
+const audioUploadBtn = document.getElementById('audioUploadBtn');
+const audioInput = document.getElementById('audioInput');
+const audioFileName = document.getElementById('audioFileName');
 
-let audioCtx = null;
-let analyser = null;
-let audioSource = null;
-let vizDataArray = null;
-
-// Call this once when an audio file is loaded or played
-function setupAudioVisualizer(audioElement) {
-  if (!audioCtx) {
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 64; // Gives 32 frequency bars (clean for a small canvas)
-
-    audioSource = audioCtx.createMediaElementSource(audioElement);
-    audioSource.connect(analyser);
-    analyser.connect(audioCtx.destination); // Sends sound to your speakers
-
-    vizDataArray = new Uint8Array(analyser.frequencyBinCount);
-  }
-
-  if (audioCtx.state === 'suspended') {
-    audioCtx.resume();
-  }
-}
-
-// Animation loop for the visualizer bars
-function drawVisualizer() {
-  requestAnimationFrame(drawVisualizer);
-
-  vizCtx.clearRect(0, 0, vizCanvas.width, vizCanvas.height);
-
-  if (!analyser || !bgAudio || bgAudio.paused) return;
-
-  analyser.getByteFrequencyData(vizDataArray);
-
-  // Match the bar color to your active --text-color variable
-  const barColor = getComputedStyle(document.documentElement)
-    .getPropertyValue('--text-color')
-    .trim() || '#3b82f6';
-
-  vizCtx.fillStyle = barColor;
-
-  const barCount = vizDataArray.length;
-  const barWidth = (vizCanvas.width / barCount) - 2;
-
-  for (let i = 0; i < barCount; i++) {
-    const percent = vizDataArray[i] / 255;
-    const barHeight = Math.max(2, percent * vizCanvas.height);
-    const x = i * (barWidth + 2);
-    const y = vizCanvas.height - barHeight;
-
-    vizCtx.fillRect(x, y, barWidth, barHeight);
-  }
-}
-
-drawVisualizer(); // Start the visualizer loop immediately
-
-bgAudio = bgAudio || new Audio();
-
-audioInput.addEventListener('change', (e) => {
-  const file = e.target.files;
-  if (!file) return;
-
-  bgAudio.src = URL.createObjectURL(file);
-  audioFileName.textContent = file.name;
-  setupAudioVisualizer(bgAudio);
-});
-
+let bgAudio = new Audio();
 const waveCanvas = document.getElementById('waveformCanvas');
 const waveCtx = waveCanvas.getContext('2d');
-bgAudio = bgAudio || new Audio();
 
 let wavePeaks = []; // Stores normalized peak heights (0 to 1)
+let decodedAudioBuffer = null;
+
+audioUploadBtn.addEventListener('click', () => audioInput.click());
+
+bgAudio.addEventListener('ended', () => {
+  if (!playTimer) return;
+  clearInterval(playTimer);
+  playTimer = null;
+  document.getElementById("playBtn").textContent = "Play";
+  drawWaveform(1);
+});
 
 // 1. Decode audio file into peaks when uploaded
 audioInput.addEventListener('change', async (e) => {
-  const file = e.target.files;
+  const file = e.target.files[0];
   if (!file) return;
 
   const url = URL.createObjectURL(file);
+  bgAudio.pause();
+  bgAudio.currentTime = 0;
   bgAudio.src = url;
   audioFileName.textContent = file.name;
 
   // Read raw audio bytes and decode waveform
-  const arrayBuffer = await file.arrayBuffer();
-  const tempCtx = new (window.AudioContext || window.webkitAudioContext)();
-  const audioBuffer = await tempCtx.decodeAudioData(arrayBuffer);
-
-  extractPeaks(audioBuffer);
-  drawWaveform(0);
+  try {
+    const arrayBuffer = await file.arrayBuffer();
+    const tempCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const audioBuffer = await tempCtx.decodeAudioData(arrayBuffer);
+    await tempCtx.close();
+    decodedAudioBuffer = audioBuffer;
+    extractPeaks(audioBuffer);
+    drawWaveform(0);
+  } catch (error) {
+    wavePeaks = [];
+    drawWaveform(0);
+    audioFileName.textContent = `${file.name} (could not decode)`;
+  }
 });
 
 // 2. Sample the audio buffer into clean bars across the canvas width
 function extractPeaks(audioBuffer) {
   // Match internal canvas resolution to its displayed CSS width
-  waveCanvas.width = waveCanvas.clientWidth || 800;
+  waveCanvas.width = Math.max(160, waveCanvas.clientWidth || 720);
 
   const channelData = audioBuffer.getChannelData(0); // First audio channel
   const totalBars = Math.floor(waveCanvas.width / 3); // 2px bar + 1px gap
@@ -837,3 +777,12 @@ waveCanvas.addEventListener('click', (e) => {
   bgAudio.currentTime = clickProgress * bgAudio.duration;
   drawWaveform(clickProgress);
 });
+
+if ("ResizeObserver" in window) {
+  new ResizeObserver(() => {
+    if (!decodedAudioBuffer) return;
+    extractPeaks(decodedAudioBuffer);
+    const progress = bgAudio.duration ? bgAudio.currentTime / bgAudio.duration : 0;
+    drawWaveform(progress);
+  }).observe(waveCanvas);
+}
