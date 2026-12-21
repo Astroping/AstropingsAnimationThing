@@ -8,8 +8,56 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
 </head>
 <body>
-  <h1>Astroping's Animation Thing</h1>
-  <p>Please note that this is a work in progress, and some features may not be fully functional yet. If you encounter any issues or have suggestions for improvement, please feel free to reach out to me. Your feedback is greatly appreciated as I continue to enhance this animation tool.</p>
+  <main id="homeView" class="home-view">
+    <header class="home-header">
+      <div>
+        <p class="eyebrow">ASTROPING'S ANIMATION THING</p>
+        <h1>Your animation studio</h1>
+        <p>Create, save, and revisit your animation projects.</p>
+      </div>
+      <div class="home-actions">
+        <button id="newProjectBtn" class="primary-button" type="button">
+          <i class="fa-solid fa-plus"></i> New project
+        </button>
+        <button id="importProjectHomeBtn" type="button">Import project</button>
+        <input id="homeProjectInput" type="file" accept=".astroproj,application/json" hidden>
+      </div>
+    </header>
+
+    <section class="project-section" aria-labelledby="myProjectsHeading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">YOUR WORKSPACE</p>
+          <h2 id="myProjectsHeading">My projects</h2>
+        </div>
+        <span id="projectCount" class="section-count"></span>
+      </div>
+      <p id="libraryStatus" class="section-status" role="status" aria-live="polite"></p>
+      <div id="projectGrid" class="project-grid"></div>
+    </section>
+
+    <section class="project-section community-section" aria-labelledby="communityHeading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">MADE BY THE COMMUNITY</p>
+          <h2 id="communityHeading">Community projects</h2>
+        </div>
+        <a class="text-link" href="https://github.com/Astroping/AstropingsAnimationThing/blob/main/community-projects/README.md" target="_blank" rel="noopener noreferrer">How to publish</a>
+      </div>
+      <p id="communityStatus" class="section-status" role="status" aria-live="polite">Loading community projects...</p>
+      <div id="communityGrid" class="project-grid"></div>
+    </section>
+  </main>
+
+  <main id="editorView" class="editor-view" hidden>
+    <header class="editor-header">
+      <button id="backToProjectsBtn" type="button"><i class="fa-solid fa-arrow-left"></i> Projects</button>
+      <div>
+        <h1 id="activeProjectTitle">Untitled project</h1>
+        <p id="projectSaveStatus" role="status" aria-live="polite">Saved in this browser</p>
+      </div>
+      <button id="renameActiveProjectBtn" type="button">Rename</button>
+    </header>
 
   <div id="contextMenu" class="context-menu" hidden>
     <button id="ctxDupBtn">Duplicate Frame</button>
@@ -126,6 +174,7 @@
     <div id="timelineStrip" class="timeline-strip"></div>
     <canvas id="waveformCanvas" width="720" height="36" aria-label="Audio waveform timeline"></canvas>
   </div>
+  </main>
 
 <script src="main.js"></script>
 </body>

@@ -213,6 +213,192 @@ input[type="number"] {
   display: none !important;
 }
 
+.home-view,
+.editor-view {
+  width: min(1120px, 100%);
+}
+
+.home-view {
+  display: flex;
+  flex-direction: column;
+  gap: 38px;
+  padding: 28px 8px 48px;
+}
+
+.home-header,
+.section-heading,
+.editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.home-header {
+  padding: 18px 0 8px;
+}
+
+.home-header h1,
+.editor-header h1 {
+  margin: 4px 0;
+  font-size: clamp(1.8rem, 5vw, 2.8rem);
+}
+
+.home-header p:not(.eyebrow),
+.editor-header p {
+  margin: 4px 0;
+  opacity: 0.72;
+}
+
+.eyebrow {
+  margin: 0;
+  color: #60a5fa;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.primary-button {
+  background: #2563eb;
+  color: #fff;
+}
+
+.project-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.section-heading h2 {
+  margin: 3px 0 0;
+  font-size: 1.5rem;
+}
+
+.section-count {
+  font-size: 0.9rem;
+  opacity: 0.7;
+}
+
+.section-status {
+  margin: 0;
+  min-height: 1.4em;
+  opacity: 0.75;
+}
+
+.section-status[data-error="true"] {
+  color: #ef4444;
+  opacity: 1;
+}
+
+.project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 16px;
+}
+
+.project-card {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--text-color), transparent 82%);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg-color), white 5%);
+}
+
+.project-card-open {
+  display: flex;
+  width: 100%;
+  min-height: 136px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 18px;
+  border-radius: 0;
+  background:
+    radial-gradient(circle at 85% 20%, rgba(59, 130, 246, 0.25), transparent 38%),
+    color-mix(in srgb, var(--bg-color), var(--text-color) 7%);
+  text-align: left;
+}
+
+.project-card-open:hover {
+  background:
+    radial-gradient(circle at 85% 20%, rgba(59, 130, 246, 0.35), transparent 38%),
+    color-mix(in srgb, var(--bg-color), var(--text-color) 7%);
+}
+
+.project-card-open strong {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 1.05rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-card-open span,
+.project-card-actions {
+  font-size: 0.8rem;
+  opacity: 0.7;
+}
+
+.project-card-actions {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--text-color), transparent 88%);
+}
+
+.project-card-actions button {
+  padding: 6px 9px;
+  font-size: 0.8rem;
+}
+
+.community-section {
+  padding-top: 28px;
+  border-top: 1px solid color-mix(in srgb, var(--text-color), transparent 85%);
+}
+
+.text-link {
+  color: #60a5fa;
+  font-weight: 600;
+}
+
+.editor-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0 24px;
+}
+
+.editor-header {
+  width: 100%;
+  padding: 4px 0 12px;
+}
+
+.editor-header > div {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+}
+
+.editor-header h1 {
+  overflow: hidden;
+  font-size: clamp(1.3rem, 4vw, 2rem);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-header p {
+  font-size: 0.8rem;
+}
+
 .toolbar,
 .controls,
 .timeline-wrapper,
@@ -260,7 +446,7 @@ input[type="number"] {
 
 .settings-btn {
   position: absolute;
-  top: 10px;
+  top: 94px;
   right: 10px;
 }
 
@@ -331,6 +517,29 @@ input[type="number"] {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 6px;
+}
+
+@media (max-width: 640px) {
+  .home-view {
+    gap: 28px;
+    padding-top: 8px;
+  }
+
+  .home-header,
+  .editor-header {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .home-actions {
+    width: 100%;
+  }
+
+  .editor-header > div {
+    order: 3;
+    flex-basis: 100%;
+    text-align: left;
+  }
 }
 
 .export-confirm-btn {

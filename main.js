@@ -37,6 +37,14 @@ let tool = "pen";
 let onionEnabled = true;
 let playTimer = null;
 let points = [];
+let activeProjectId = null;
+let activeProjectName = "Untitled project";
+let activeProjectIsCommunity = false;
+let projectSaveTimer = null;
+let isPersistingProject = false;
+let saveRequestedDuringPersist = false;
+let suppressProjectAutosave = false;
+let projectPersistPromise = null;
 const undoStack = [];
 const redoStack = [];
 const maxHistoryEntries = 30;
@@ -193,6 +201,7 @@ function getCoords(e) {
 // --- 2. Frame Storage, Onion Skin & Visible Timeline ---
 function saveCurrentFrame() {
   frames[currentFrame] = ctx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+  scheduleProjectSave();
 }
 
 function renderTimeline() {
@@ -1113,6 +1122,7 @@ async function loadAudioFile(file) {
     drawWaveform(0);
     audioFileName.textContent = `${file.name} (could not decode)`;
   }
+  scheduleProjectSave();
 }
 
 function clearAudioFile() {
@@ -1126,6 +1136,7 @@ function clearAudioFile() {
   wavePeaks = [];
   audioFileName.textContent = "No audio";
   drawWaveform(0);
+  scheduleProjectSave();
 }
 
 audioInput.addEventListener('change', async (e) => {
@@ -1213,3 +1224,431 @@ if ("ResizeObserver" in window) {
     drawWaveform(progress);
   }).observe(waveCanvas);
 }
+
+const PROJECT_DATABASE = "astroping-animation-projects";
+const PROJECT_STORE = "projects";
+const COMMUNITY_INDEX_URL = "community-projects/index.json";
+const COMMUNITY_PROJECTS_BASE_URL = "community-projects/";
+const homeView = document.getElementById("homeView");
+const editorView = document.getElementById("editorView");
+const projectGrid = document.getElementById("projectGrid");
+const communityGrid = document.getElementById("communityGrid");
+const libraryStatus = document.getElementById("libraryStatus");
+const communityStatus = document.getElementById("communityStatus");
+const projectSaveStatus = document.getElementById("projectSaveStatus");
+let projectDatabasePromise = null;
+
+function openProjectDatabase() {
+  if (!("indexedDB" in window)) {
+    return Promise.reject(new Error("This browser does not support local project storage."));
+  }
+  if (projectDatabasePromise) return projectDatabasePromise;
+
+  projectDatabasePromise = new Promise((resolve, reject) => {
+    const request = indexedDB.open(PROJECT_DATABASE, 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore(PROJECT_STORE, { keyPath: "id" });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("Could not open project storage."));
+  }).catch((error) => {
+    projectDatabasePromise = null;
+    throw error;
+  });
+
+  return projectDatabasePromise;
+}
+
+function runProjectTransaction(mode, operation) {
+  return openProjectDatabase().then((database) => new Promise((resolve, reject) => {
+    const transaction = database.transaction(PROJECT_STORE, mode);
+    let result;
+    let settled = false;
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error || new Error("Could not access local project storage."));
+    };
+
+    try {
+      const request = operation(transaction.objectStore(PROJECT_STORE));
+      request.onsuccess = () => { result = request.result; };
+      request.onerror = () => fail(request.error);
+      transaction.oncomplete = () => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+      transaction.onerror = () => fail(transaction.error);
+      transaction.onabort = () => fail(transaction.error);
+    } catch (error) {
+      fail(error);
+    }
+  }));
+}
+
+function getStoredProjects() {
+  return runProjectTransaction("readonly", (store) => store.getAll());
+}
+
+function getStoredProject(id) {
+  return runProjectTransaction("readonly", (store) => store.get(id));
+}
+
+function putStoredProject(project) {
+  return runProjectTransaction("readwrite", (store) => store.put(project));
+}
+
+function deleteStoredProject(id) {
+  return runProjectTransaction("readwrite", (store) => store.delete(id));
+}
+
+function createProjectId() {
+  return typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+function setHomeStatus(element, message, isError = false) {
+  element.textContent = message;
+  element.dataset.error = String(isError);
+}
+
+function createProjectCard(project, { onOpen, isCommunity = false }) {
+  const card = document.createElement("article");
+  card.className = "project-card";
+
+  const openButton = document.createElement("button");
+  openButton.type = "button";
+  openButton.className = "project-card-open";
+  openButton.addEventListener("click", onOpen);
+
+  const title = document.createElement("strong");
+  title.textContent = project.title || project.name;
+  const details = document.createElement("span");
+  details.textContent = isCommunity
+    ? `By ${project.author}${project.description ? ` · ${project.description}` : ""}`
+    : `Updated ${new Date(project.updatedAt).toLocaleDateString()}`;
+  openButton.append(title, details);
+  card.appendChild(openButton);
+
+  if (!isCommunity) {
+    const actions = document.createElement("div");
+    actions.className = "project-card-actions";
+    const renameButton = document.createElement("button");
+    renameButton.type = "button";
+    renameButton.textContent = "Rename";
+    renameButton.addEventListener("click", () => renameStoredProject(project));
+    const deleteButton = document.createElement("button");
+    deleteButton.type = "button";
+    deleteButton.textContent = "Delete";
+    deleteButton.addEventListener("click", () => removeStoredProject(project));
+    actions.append(renameButton, deleteButton);
+    card.appendChild(actions);
+  }
+
+  return card;
+}
+
+async function refreshLocalProjects() {
+  try {
+    const projects = (await getStoredProjects())
+      .sort((left, right) => right.updatedAt - left.updatedAt);
+    projectGrid.replaceChildren(...projects.map((project) => createProjectCard(project, {
+      onOpen: () => openStoredProject(project.id)
+    })));
+    document.getElementById("projectCount").textContent =
+      `${projects.length} ${projects.length === 1 ? "project" : "projects"}`;
+    setHomeStatus(libraryStatus, projects.length
+      ? ""
+      : "No projects yet. Create a new project or import an .astroproj file.");
+  } catch (error) {
+    setHomeStatus(libraryStatus, `Could not load projects: ${error.message}`, true);
+  }
+}
+
+async function renameStoredProject(project) {
+  const name = window.prompt("Rename project", project.name);
+  if (name === null) return;
+  const trimmedName = name.trim();
+  if (!trimmedName) {
+    setHomeStatus(libraryStatus, "Project names cannot be empty.", true);
+    return;
+  }
+
+  try {
+    await putStoredProject({ ...project, name: trimmedName, updatedAt: Date.now() });
+    await refreshLocalProjects();
+  } catch (error) {
+    setHomeStatus(libraryStatus, `Could not rename project: ${error.message}`, true);
+  }
+}
+
+async function removeStoredProject(project) {
+  if (!window.confirm(`Delete "${project.name}" from this browser? This cannot be undone.`)) return;
+  try {
+    await deleteStoredProject(project.id);
+    await refreshLocalProjects();
+  } catch (error) {
+    setHomeStatus(libraryStatus, `Could not delete project: ${error.message}`, true);
+  }
+}
+
+function updateProjectTitle() {
+  document.getElementById("activeProjectTitle").textContent = activeProjectName;
+  document.title = `${activeProjectName} - Astroping's Animation Thing`;
+}
+
+function showProjectEditor() {
+  homeView.hidden = true;
+  editorView.hidden = false;
+  updateProjectTitle();
+}
+
+function stopPlaybackForNavigation() {
+  if (!playTimer) return;
+  clearInterval(playTimer);
+  playTimer = null;
+  bgAudio.pause();
+  document.getElementById("playBtn").textContent = "Play";
+  updateHistoryButtons();
+}
+
+async function loadProjectIntoEditor(project, id, name, isCommunityCopy = false) {
+  stopPlaybackForNavigation();
+  commitSelection();
+  activeProjectId = id;
+  activeProjectName = name;
+  activeProjectIsCommunity = isCommunityCopy;
+  frames = project.frames;
+  currentFrame = 0;
+  clearHistory();
+  document.getElementById("fpsInput").value = project.fps;
+  loadFrame(0, true);
+
+  if (project.audioFile) {
+    await loadAudioFile(project.audioFile);
+  } else {
+    clearAudioFile();
+  }
+
+  projectSaveStatus.textContent = "Saved in this browser";
+  showProjectEditor();
+}
+
+async function openStoredProject(id) {
+  setHomeStatus(libraryStatus, "Opening project...");
+  try {
+    const record = await getStoredProject(id);
+    if (!record) throw new Error("This project no longer exists in local storage.");
+    const file = new File([record.data], `${record.name}.astroproj`, { type: "application/json" });
+    const project = await parseProjectFile(file);
+    await loadProjectIntoEditor(project, record.id, record.name);
+  } catch (error) {
+    setHomeStatus(libraryStatus, `Could not open project: ${error.message}`, true);
+  }
+}
+
+async function persistActiveProject() {
+  if (!activeProjectId) return;
+  if (projectPersistPromise) {
+    saveRequestedDuringPersist = true;
+    return projectPersistPromise;
+  }
+
+  if (projectSaveTimer !== null) {
+    clearTimeout(projectSaveTimer);
+    projectSaveTimer = null;
+  }
+
+  projectPersistPromise = (async () => {
+    do {
+      saveRequestedDuringPersist = false;
+      isPersistingProject = true;
+      projectSaveStatus.textContent = "Saving...";
+      const projectId = activeProjectId;
+      const projectName = activeProjectName;
+      try {
+        suppressProjectAutosave = true;
+        try {
+          commitSelection();
+          saveCurrentFrame();
+        } finally {
+          suppressProjectAutosave = false;
+        }
+
+        const data = await (await createProjectFile()).text();
+        await putStoredProject({
+          id: projectId,
+          name: projectName,
+          data,
+          updatedAt: Date.now()
+        });
+        if (activeProjectId === projectId) {
+          projectSaveStatus.textContent = activeProjectIsCommunity
+            ? "Community copy saved in this browser"
+            : "Saved in this browser";
+        }
+      } catch (error) {
+        if (activeProjectId === projectId) {
+          projectSaveStatus.textContent = `Save failed: ${error.message}`;
+        }
+        throw error;
+      } finally {
+        isPersistingProject = false;
+      }
+    } while (saveRequestedDuringPersist && activeProjectId);
+  })();
+
+  try {
+    await projectPersistPromise;
+  } finally {
+    projectPersistPromise = null;
+  }
+}
+
+function scheduleProjectSave() {
+  if (!activeProjectId || suppressProjectAutosave) return;
+  if (isPersistingProject) {
+    saveRequestedDuringPersist = true;
+    return;
+  }
+  if (projectSaveTimer !== null) clearTimeout(projectSaveTimer);
+  projectSaveTimer = setTimeout(() => {
+    projectSaveTimer = null;
+    persistActiveProject().catch((error) => {
+      console.error("Could not save project.", error);
+    });
+  }, 800);
+}
+
+async function startNewProject(name = "Untitled project") {
+  try {
+    stopPlaybackForNavigation();
+    commitSelection();
+    activeProjectId = createProjectId();
+    activeProjectName = name;
+    activeProjectIsCommunity = false;
+    frames = [ctx.createImageData(drawCanvas.width, drawCanvas.height)];
+    currentFrame = 0;
+    clearHistory();
+    document.getElementById("fpsInput").value = "12";
+    clearAudioFile();
+    loadFrame(0, true);
+    showProjectEditor();
+    await persistActiveProject();
+    await refreshLocalProjects();
+  } catch (error) {
+    setHomeStatus(libraryStatus, `Could not create project: ${error.message}`, true);
+  }
+}
+
+async function returnToProjects() {
+  stopPlaybackForNavigation();
+  try {
+    await persistActiveProject();
+    activeProjectId = null;
+    homeView.hidden = false;
+    editorView.hidden = true;
+    document.title = "Astroping's Animation Thing";
+    await refreshLocalProjects();
+  } catch (error) {
+    setHomeStatus(libraryStatus, `Could not save project before leaving: ${error.message}`, true);
+  }
+}
+
+async function importProjectToLibrary(file, name = file.name.replace(/\.astroproj$/i, "")) {
+  const project = await parseProjectFile(file);
+  const id = createProjectId();
+  await loadProjectIntoEditor(project, id, name || "Imported project");
+  await persistActiveProject();
+  await refreshLocalProjects();
+}
+
+async function loadCommunityProjects() {
+  try {
+    const response = await fetch(new URL(COMMUNITY_INDEX_URL, document.baseURI));
+    if (!response.ok) throw new Error(`Gallery request failed (${response.status}).`);
+    const entries = await response.json();
+    if (!Array.isArray(entries)) throw new Error("The community project index is not a list.");
+
+    const projects = entries.map((entry) => {
+      if (!entry || typeof entry.file !== "string" ||
+          !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.astroproj$/.test(entry.file) ||
+          typeof entry.title !== "string" || typeof entry.author !== "string" ||
+          (entry.description !== undefined && typeof entry.description !== "string")) {
+        throw new Error("The community project index contains an invalid entry.");
+      }
+      return {
+        file: entry.file,
+        title: entry.title,
+        author: entry.author,
+        description: entry.description || ""
+      };
+    });
+
+    communityGrid.replaceChildren(...projects.map((project) => createProjectCard(project, {
+      isCommunity: true,
+      onOpen: () => openCommunityProject(project)
+    })));
+    setHomeStatus(communityStatus, projects.length
+      ? ""
+      : "No community projects yet. See “How to publish” to submit one through GitHub.");
+  } catch (error) {
+    setHomeStatus(communityStatus, `Could not load community projects: ${error.message}`, true);
+  }
+}
+
+async function openCommunityProject(project) {
+  setHomeStatus(communityStatus, `Opening "${project.title}"...`);
+  try {
+    const url = new URL(`${COMMUNITY_PROJECTS_BASE_URL}${encodeURIComponent(project.file)}`, document.baseURI);
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Project download failed (${response.status}).`);
+    const file = new File([await response.blob()], project.file, { type: "application/json" });
+    const parsedProject = await parseProjectFile(file);
+    await loadProjectIntoEditor(parsedProject, createProjectId(), project.title, true);
+    await persistActiveProject();
+    await refreshLocalProjects();
+  } catch (error) {
+    setHomeStatus(communityStatus, `Could not open community project: ${error.message}`, true);
+  }
+}
+
+document.getElementById("newProjectBtn").addEventListener("click", () => startNewProject());
+document.getElementById("backToProjectsBtn").addEventListener("click", returnToProjects);
+document.getElementById("renameActiveProjectBtn").addEventListener("click", async () => {
+  const name = window.prompt("Rename project", activeProjectName);
+  if (name === null) return;
+  const trimmedName = name.trim();
+  if (!trimmedName) {
+    projectSaveStatus.textContent = "Project names cannot be empty.";
+    return;
+  }
+  activeProjectName = trimmedName;
+  updateProjectTitle();
+  try {
+    await persistActiveProject();
+    await refreshLocalProjects();
+  } catch (error) {
+    console.error("Could not rename project.", error);
+  }
+});
+
+document.getElementById("importProjectHomeBtn").addEventListener("click", () => {
+  document.getElementById("homeProjectInput").click();
+});
+document.getElementById("homeProjectInput").addEventListener("change", async (event) => {
+  const [file] = event.target.files;
+  event.target.value = "";
+  if (!file) return;
+  try {
+    await importProjectToLibrary(file);
+  } catch (error) {
+    setHomeStatus(libraryStatus, `Could not import project: ${error.message}`, true);
+  }
+});
+document.getElementById("fpsInput").addEventListener("change", scheduleProjectSave);
+
+refreshLocalProjects();
+loadCommunityProjects();
