@@ -353,92 +353,254 @@ drawCanvas.addEventListener("wheel", (e) => {
   updateBrushCursor(e);
 }, { passive: false });
 
-// --- 6. Export Animation as WebM (with Save As Dialog) ---
-document.getElementById("exportBtn").onclick = async (e) => {
-  if (playTimer || frames.length === 0) return;
-  saveCurrentFrame();
+// --- 6. Export Animation ---
+const exportBtn = document.getElementById("exportBtn");
+const exportDialog = document.getElementById("exportDialog");
+const exportFormatInput = document.getElementById("exportFormatInput");
+const exportResolutionInput = document.getElementById("exportResolutionInput");
+const exportStatus = document.getElementById("exportStatus");
+const confirmExportBtn = document.getElementById("confirmExportBtn");
+const cancelExportBtn = document.getElementById("cancelExportBtn");
 
-  // 1. Open the OS "Save As" dialog immediately on click
-  let fileHandle = null;
-  if ("showSaveFilePicker" in window) {
-    try {
-      fileHandle = await window.showSaveFilePicker({
-        suggestedName: "animation.webm",
-        types: [
-          {
-            description: "WebM Video",
-            accept: { "video/webm": [".webm"] }
-          }
-        ]
+const FFMPEG_VERSION = "0.13.0";
+const FFMPEG_UTIL_VERSION = "0.13.0";
+const FFMPEG_CORE_VERSION = "0.13.0";
+const FFMPEG_CDN = "https://cdn.jsdelivr.net/npm";
+
+const exportFormats = {
+  webm: { extension: "webm", mimeType: "video/webm", muxer: "webm" },
+  mp4: { extension: "mp4", mimeType: "video/mp4", muxer: "mp4" },
+  gif: { extension: "gif", mimeType: "image/gif", muxer: "gif" },
+  mov: { extension: "mov", mimeType: "video/quicktime", muxer: "mov" },
+  mkv: { extension: "mkv", mimeType: "video/x-matroska", muxer: "matroska" },
+  avi: { extension: "avi", mimeType: "video/x-msvideo", muxer: "avi" }
+};
+
+let ffmpegInstance = null;
+let ffmpegLoadPromise = null;
+let isExporting = false;
+
+async function getFFmpeg() {
+  if (ffmpegInstance) return ffmpegInstance;
+  if (!ffmpegLoadPromise) {
+    ffmpegLoadPromise = (async () => {
+      const [{ FFmpeg }, { toBlobURL }] = await Promise.all([
+        import(`${FFMPEG_CDN}/@ffmpeg/ffmpeg@${FFMPEG_VERSION}/dist/esm/index.js`),
+        import(`${FFMPEG_CDN}/@ffmpeg/util@${FFMPEG_UTIL_VERSION}/dist/esm/index.js`)
+      ]);
+      const ffmpeg = new FFmpeg();
+      const ffmpegBaseURL = `${FFMPEG_CDN}/@ffmpeg/ffmpeg@${FFMPEG_VERSION}/dist/esm`;
+      const coreURL = `${FFMPEG_CDN}/@ffmpeg/core@${FFMPEG_CORE_VERSION}/dist/umd`;
+      const classWorkerURL = URL.createObjectURL(new Blob([
+        `import "${ffmpegBaseURL}/worker.js";`
+      ], { type: "text/javascript" }));
+      try {
+        await ffmpeg.load({
+          classWorkerURL,
+          coreURL: await toBlobURL(`${coreURL}/ffmpeg-core.js`, "text/javascript"),
+          wasmURL: await toBlobURL(`${coreURL}/ffmpeg-core.wasm`, "application/wasm")
+        });
+      } catch (error) {
+        ffmpeg.terminate();
+        throw error;
+      } finally {
+        URL.revokeObjectURL(classWorkerURL);
+      }
+      ffmpeg.on("progress", ({ progress }) => {
+        if (isExporting && Number.isFinite(progress)) {
+          exportStatus.textContent = `Encoding... ${Math.round(Math.min(1, progress) * 100)}%`;
+        }
       });
-    } catch (err) {
-      // User closed or cancelled the Save As dialog
-      if (err.name === "AbortError") return;
-      throw err;
-    }
+      return ffmpeg;
+    })();
   }
 
-  const btn = e.target;
-  const originalText = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = "Exporting...";
+  try {
+    ffmpegInstance = await ffmpegLoadPromise;
+    return ffmpegInstance;
+  } catch (error) {
+    ffmpegLoadPromise = null;
+    throw error;
+  }
+}
 
-  const fps = Math.max(1, Number(document.getElementById("fpsInput").value) || 12);
+function canvasToPngBytes(canvas) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(async (blob) => {
+      if (!blob) {
+        reject(new Error("Could not encode an animation frame."));
+        return;
+      }
+      try {
+        resolve(new Uint8Array(await blob.arrayBuffer()));
+      } catch (error) {
+        reject(error);
+      }
+    }, "image/png");
+  });
+}
 
-  // Offscreen canvas with a solid white background
-  const exportCanvas = document.createElement("canvas");
-  exportCanvas.width = drawCanvas.width;
-  exportCanvas.height = drawCanvas.height;
-  const exportCtx = exportCanvas.getContext("2d");
-
-  const stream = exportCanvas.captureStream(fps);
-  const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-    ? "video/webm;codecs=vp9"
-    : "video/webm";
-  const recorder = new MediaRecorder(stream, { mimeType });
-  const chunks = [];
-
-  recorder.ondataavailable = (ev) => {
-    if (ev.data.size > 0) chunks.push(ev.data);
+function getExportDimensions(resolution) {
+  const maxWidth = resolution === "source" ? drawCanvas.width : Number(resolution);
+  const scale = Math.min(1, maxWidth / drawCanvas.width);
+  return {
+    width: Math.max(2, Math.floor(drawCanvas.width * scale / 2) * 2),
+    height: Math.max(2, Math.floor(drawCanvas.height * scale / 2) * 2)
   };
+}
 
-  recorder.onstop = async () => {
-    const blob = new Blob(chunks, { type: "video/webm" });
+async function encodeAnimation(ffmpeg, format, dimensions, fps) {
+  const jobId = Date.now().toString(36);
+  const filesToClean = [];
+  const exportCanvas = document.createElement("canvas");
+  exportCanvas.width = dimensions.width;
+  exportCanvas.height = dimensions.height;
+  const exportCtx = exportCanvas.getContext("2d");
+  const framePattern = `frame-${jobId}-%06d.png`;
+  const outputPath = `animation-${jobId}.${format.extension}`;
+
+  try {
+    for (let index = 0; index < frames.length; index++) {
+      exportStatus.textContent = `Preparing frames ${index + 1}/${frames.length}...`;
+      exportCtx.fillStyle = "#ffffff";
+      exportCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+      helperCtx.putImageData(frames[index], 0, 0);
+      exportCtx.drawImage(helperCanvas, 0, 0, exportCanvas.width, exportCanvas.height);
+
+      const framePath = `frame-${jobId}-${String(index).padStart(6, "0")}.png`;
+      await ffmpeg.writeFile(framePath, await canvasToPngBytes(exportCanvas));
+      filesToClean.push(framePath);
+    }
+
+    const args = [
+      "-framerate", String(fps),
+      "-start_number", "0",
+      "-i", framePattern,
+      "-frames:v", String(frames.length)
+    ];
+
+    if (format.extension === "gif") {
+      args.push(
+        "-filter_complex", "[0:v]split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
+        "-loop", "0",
+        "-f", format.muxer,
+        outputPath
+      );
+    } else {
+      const codecArguments = format.extension === "webm"
+        ? ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "0", "-crf", "32"]
+        : format.extension === "avi"
+          ? ["-c:v", "mpeg4", "-q:v", "5"]
+          : ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "23"];
+      args.push("-pix_fmt", "yuv420p", ...codecArguments, "-f", format.muxer, outputPath);
+    }
+
+    filesToClean.push(outputPath);
+    exportStatus.textContent = "Encoding animation...";
+    const exitCode = await ffmpeg.exec(args);
+    if (exitCode !== 0) throw new Error(`Encoder exited with code ${exitCode}.`);
+
+    const output = await ffmpeg.readFile(outputPath);
+    if (!(output instanceof Uint8Array)) throw new Error("The encoder returned an invalid file.");
+    return new Blob([output], { type: format.mimeType });
+  } finally {
+    for (const path of filesToClean) {
+      try {
+        await ffmpeg.deleteFile(path);
+      } catch (error) {
+        console.warn(`Could not remove temporary encoder file ${path}.`, error);
+      }
+    }
+  }
+}
+
+exportBtn.addEventListener("click", () => {
+  if (playTimer || isExporting) return;
+  commitSelection();
+  saveCurrentFrame();
+  exportStatus.textContent = "";
+  delete exportStatus.dataset.error;
+  exportDialog.showModal();
+});
+
+cancelExportBtn.addEventListener("click", () => {
+  if (!isExporting) exportDialog.close();
+});
+
+exportDialog.addEventListener("cancel", (event) => {
+  if (isExporting) event.preventDefault();
+});
+
+confirmExportBtn.addEventListener("click", async () => {
+  if (isExporting || frames.length === 0) return;
+
+  const format = exportFormats[exportFormatInput.value];
+  if (!format) {
+    exportStatus.textContent = "Choose a supported file type.";
+    exportStatus.dataset.error = "true";
+    return;
+  }
+
+  isExporting = true;
+  confirmExportBtn.disabled = true;
+  cancelExportBtn.disabled = true;
+  exportFormatInput.disabled = true;
+  exportResolutionInput.disabled = true;
+  exportStatus.textContent = "Choose where to save the animation...";
+  delete exportStatus.dataset.error;
+
+  try {
+    let fileHandle = null;
+    if (typeof window.showSaveFilePicker === "function") {
+      try {
+        fileHandle = await window.showSaveFilePicker({
+          suggestedName: `animation.${format.extension}`,
+          types: [{
+            description: `${format.extension.toUpperCase()} Animation`,
+            accept: { [format.mimeType]: [`.${format.extension}`] }
+          }]
+        });
+      } catch (error) {
+        if (error.name === "AbortError") {
+          exportStatus.textContent = "Export cancelled.";
+          return;
+        }
+        throw error;
+      }
+    }
+
+    const dimensions = getExportDimensions(exportResolutionInput.value);
+    const fps = Math.min(60, Math.max(1, Number(document.getElementById("fpsInput").value) || 12));
+    exportStatus.textContent = "Loading encoder (about 35 MB on the first export)...";
+    const ffmpeg = await getFFmpeg();
+    const blob = await encodeAnimation(ffmpeg, format, dimensions, fps);
 
     if (fileHandle) {
-      // 2. Write directly to the file location chosen in "Save As"
       const writable = await fileHandle.createWritable();
       await writable.write(blob);
       await writable.close();
     } else {
-      // Fallback for browsers without showSaveFilePicker (e.g., Firefox/Safari)
       const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "animation.webm";
-      a.click();
-      URL.revokeObjectURL(url);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `animation.${format.extension}`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
-    btn.disabled = false;
-    btn.textContent = originalText;
-  };
-
-  recorder.start();
-
-  // Draw each frame in order at the chosen FPS
-  for (let i = 0; i < frames.length; i++) {
-    exportCtx.fillStyle = "#ffffff";
-    exportCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
-
-    helperCtx.putImageData(frames[i], 0, 0);
-    exportCtx.drawImage(helperCanvas, 0, 0);
-
-    await new Promise((r) => setTimeout(r, 1000 / fps));
+    exportStatus.textContent =
+      `Saved ${format.extension.toUpperCase()} at ${dimensions.width} x ${dimensions.height}.`;
+  } catch (error) {
+    exportStatus.textContent = `Export failed: ${error.message}`;
+    exportStatus.dataset.error = "true";
+  } finally {
+    isExporting = false;
+    confirmExportBtn.disabled = false;
+    cancelExportBtn.disabled = false;
+    exportFormatInput.disabled = false;
+    exportResolutionInput.disabled = false;
   }
-
-  recorder.stop();
-};
+});
 
 const selectionBox = document.getElementById('selectionBox');
 const selectBtn = document.getElementById('selectBtn');
