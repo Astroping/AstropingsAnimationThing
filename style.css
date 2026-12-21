@@ -460,7 +460,9 @@ input[type="number"] {
 }
 
 .export-dialog {
-  width: min(420px, calc(100vw - 32px));
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--text-color), transparent 70%);
   border-radius: 12px;
@@ -496,6 +498,22 @@ input[type="number"] {
   background: var(--bg-color);
   color: var(--text-color);
   font-size: 1rem;
+}
+
+.export-dialog-content input[type="text"],
+.export-dialog-content input[type="file"],
+.export-dialog-content textarea {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--text-color), transparent 65%);
+  border-radius: 6px;
+  background: var(--bg-color);
+  color: var(--text-color);
+  font-size: 1rem;
+}
+
+.export-dialog-content textarea {
+  resize: vertical;
 }
 
 .export-note,
@@ -548,7 +566,9 @@ input[type="number"] {
 }
 
 .export-dialog button:disabled,
-.export-dialog select:disabled {
+.export-dialog select:disabled,
+.export-dialog input:disabled,
+.export-dialog textarea:disabled {
   cursor: wait;
   opacity: 0.65;
 }
