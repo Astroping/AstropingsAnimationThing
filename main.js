@@ -37,6 +37,58 @@ let tool = "pen";
 let onionEnabled = true;
 let playTimer = null;
 let points = [];
+const undoStack = [];
+const redoStack = [];
+const maxHistoryEntries = 30;
+
+function updateHistoryButtons() {
+  document.getElementById("undoBtn").disabled = playTimer !== null || undoStack.length === 0;
+  document.getElementById("redoBtn").disabled = playTimer !== null || redoStack.length === 0;
+}
+
+function recordHistory() {
+  undoStack.push({ frames: frames.slice(), currentFrame });
+  if (undoStack.length > maxHistoryEntries) undoStack.shift();
+  redoStack.length = 0;
+  updateHistoryButtons();
+}
+
+function clearHistory() {
+  undoStack.length = 0;
+  redoStack.length = 0;
+  updateHistoryButtons();
+}
+
+function restoreHistory(source, destination) {
+  if (playTimer || source.length === 0) return;
+  commitSelection();
+  destination.push({ frames: frames.slice(), currentFrame });
+  const state = source.pop();
+  frames = state.frames.slice();
+  currentFrame = Math.min(state.currentFrame, frames.length - 1);
+  loadFrame(currentFrame, true);
+  updateHistoryButtons();
+}
+
+document.getElementById("undoBtn").addEventListener("click", () => {
+  restoreHistory(undoStack, redoStack);
+});
+document.getElementById("redoBtn").addEventListener("click", () => {
+  restoreHistory(redoStack, undoStack);
+});
+
+document.addEventListener("keydown", (event) => {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+  if (event.target instanceof HTMLElement &&
+      (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return;
+  if (event.key.toLowerCase() === "z") {
+    event.preventDefault();
+    restoreHistory(event.shiftKey ? redoStack : undoStack, event.shiftKey ? undoStack : redoStack);
+  } else if (event.key.toLowerCase() === "y") {
+    event.preventDefault();
+    restoreHistory(redoStack, undoStack);
+  }
+});
 
 ctx.lineCap = "round";
 ctx.lineJoin = "round";
@@ -46,6 +98,7 @@ drawCanvas.addEventListener("pointerdown", (e) => {
   if (playTimer) return;
   if (tool === "select") return;
 
+  recordHistory();
   isDrawing = true;
   drawCanvas.setPointerCapture(e.pointerId);
 
@@ -228,7 +281,9 @@ function loadFrame(index, rebuildStrip = false) {
 // --- 3. Timeline & Tool Actions ---
 function addBlankFrame() {
   if (playTimer) return;
+  commitSelection();
   saveCurrentFrame();
+  recordHistory();
   const blank = ctx.createImageData(drawCanvas.width, drawCanvas.height);
   frames.splice(currentFrame + 1, 0, blank);
   loadFrame(currentFrame + 1, true);
@@ -252,6 +307,10 @@ document.getElementById("onionBtn").onclick = (e) => {
 };
 
 document.getElementById("clearBtn").onclick = () => {
+  if (playTimer) return;
+  commitSelection();
+  saveCurrentFrame();
+  recordHistory();
   ctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
   saveCurrentFrame();
   updateSingleThumbnail(currentFrame);
@@ -266,7 +325,10 @@ document.getElementById("nextBtn").onclick = () => {
 };
 
 document.getElementById("dupFrameBtn").onclick = () => {
+  if (playTimer) return;
+  commitSelection();
   saveCurrentFrame();
+  recordHistory();
   const copy = new ImageData(
     new Uint8ClampedArray(frames[currentFrame].data),
     drawCanvas.width, drawCanvas.height
@@ -276,7 +338,10 @@ document.getElementById("dupFrameBtn").onclick = () => {
 };
 
 document.getElementById("delFrameBtn").onclick = () => {
-  if (frames.length === 1) return;
+  if (playTimer || frames.length === 1) return;
+  commitSelection();
+  saveCurrentFrame();
+  recordHistory();
   frames.splice(currentFrame, 1);
   loadFrame(Math.max(0, currentFrame - 1), true);
 };
@@ -289,6 +354,7 @@ document.getElementById("playBtn").onclick = (e) => {
     bgAudio?.pause();
     e.target.textContent = "Play";
     loadFrame(currentFrame);
+    updateHistoryButtons();
   } else {
     saveCurrentFrame();
     onionCtx.clearRect(0, 0, onionCanvas.width, onionCanvas.height);
@@ -301,11 +367,13 @@ document.getElementById("playBtn").onclick = (e) => {
     playTimer = setInterval(() => {
       loadFrame((currentFrame + 1) % frames.length);
     }, 1000 / fps);
+    updateHistoryButtons();
   }
 };
 
 // Initialize timeline on load
 renderTimeline();
+updateHistoryButtons();
 
 // --- 5. Brush Cursor Ring ---
 const brushCursor = document.getElementById("brushCursor");
@@ -353,92 +421,254 @@ drawCanvas.addEventListener("wheel", (e) => {
   updateBrushCursor(e);
 }, { passive: false });
 
-// --- 6. Export Animation as WebM (with Save As Dialog) ---
-document.getElementById("exportBtn").onclick = async (e) => {
-  if (playTimer || frames.length === 0) return;
-  saveCurrentFrame();
+// --- 6. Export Animation ---
+const exportBtn = document.getElementById("exportBtn");
+const exportDialog = document.getElementById("exportDialog");
+const exportFormatInput = document.getElementById("exportFormatInput");
+const exportResolutionInput = document.getElementById("exportResolutionInput");
+const exportStatus = document.getElementById("exportStatus");
+const confirmExportBtn = document.getElementById("confirmExportBtn");
+const cancelExportBtn = document.getElementById("cancelExportBtn");
 
-  // 1. Open the OS "Save As" dialog immediately on click
-  let fileHandle = null;
-  if ("showSaveFilePicker" in window) {
-    try {
-      fileHandle = await window.showSaveFilePicker({
-        suggestedName: "animation.webm",
-        types: [
-          {
-            description: "WebM Video",
-            accept: { "video/webm": [".webm"] }
-          }
-        ]
+const FFMPEG_VERSION = "0.13.0";
+const FFMPEG_UTIL_VERSION = "0.13.0";
+const FFMPEG_CORE_VERSION = "0.13.0";
+const FFMPEG_CDN = "https://cdn.jsdelivr.net/npm";
+
+const exportFormats = {
+  webm: { extension: "webm", mimeType: "video/webm", muxer: "webm" },
+  mp4: { extension: "mp4", mimeType: "video/mp4", muxer: "mp4" },
+  gif: { extension: "gif", mimeType: "image/gif", muxer: "gif" },
+  mov: { extension: "mov", mimeType: "video/quicktime", muxer: "mov" },
+  mkv: { extension: "mkv", mimeType: "video/x-matroska", muxer: "matroska" },
+  avi: { extension: "avi", mimeType: "video/x-msvideo", muxer: "avi" }
+};
+
+let ffmpegInstance = null;
+let ffmpegLoadPromise = null;
+let isExporting = false;
+
+async function getFFmpeg() {
+  if (ffmpegInstance) return ffmpegInstance;
+  if (!ffmpegLoadPromise) {
+    ffmpegLoadPromise = (async () => {
+      const [{ FFmpeg }, { toBlobURL }] = await Promise.all([
+        import(`${FFMPEG_CDN}/@ffmpeg/ffmpeg@${FFMPEG_VERSION}/dist/esm/index.js`),
+        import(`${FFMPEG_CDN}/@ffmpeg/util@${FFMPEG_UTIL_VERSION}/dist/esm/index.js`)
+      ]);
+      const ffmpeg = new FFmpeg();
+      const ffmpegBaseURL = `${FFMPEG_CDN}/@ffmpeg/ffmpeg@${FFMPEG_VERSION}/dist/esm`;
+      const coreURL = `${FFMPEG_CDN}/@ffmpeg/core@${FFMPEG_CORE_VERSION}/dist/umd`;
+      const classWorkerURL = URL.createObjectURL(new Blob([
+        `import "${ffmpegBaseURL}/worker.js";`
+      ], { type: "text/javascript" }));
+      try {
+        await ffmpeg.load({
+          classWorkerURL,
+          coreURL: await toBlobURL(`${coreURL}/ffmpeg-core.js`, "text/javascript"),
+          wasmURL: await toBlobURL(`${coreURL}/ffmpeg-core.wasm`, "application/wasm")
+        });
+      } catch (error) {
+        ffmpeg.terminate();
+        throw error;
+      } finally {
+        URL.revokeObjectURL(classWorkerURL);
+      }
+      ffmpeg.on("progress", ({ progress }) => {
+        if (isExporting && Number.isFinite(progress)) {
+          exportStatus.textContent = `Encoding... ${Math.round(Math.min(1, progress) * 100)}%`;
+        }
       });
-    } catch (err) {
-      // User closed or cancelled the Save As dialog
-      if (err.name === "AbortError") return;
-      throw err;
-    }
+      return ffmpeg;
+    })();
   }
 
-  const btn = e.target;
-  const originalText = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = "Exporting...";
+  try {
+    ffmpegInstance = await ffmpegLoadPromise;
+    return ffmpegInstance;
+  } catch (error) {
+    ffmpegLoadPromise = null;
+    throw error;
+  }
+}
 
-  const fps = Math.max(1, Number(document.getElementById("fpsInput").value) || 12);
+function canvasToPngBytes(canvas) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(async (blob) => {
+      if (!blob) {
+        reject(new Error("Could not encode an animation frame."));
+        return;
+      }
+      try {
+        resolve(new Uint8Array(await blob.arrayBuffer()));
+      } catch (error) {
+        reject(error);
+      }
+    }, "image/png");
+  });
+}
 
-  // Offscreen canvas with a solid white background
-  const exportCanvas = document.createElement("canvas");
-  exportCanvas.width = drawCanvas.width;
-  exportCanvas.height = drawCanvas.height;
-  const exportCtx = exportCanvas.getContext("2d");
-
-  const stream = exportCanvas.captureStream(fps);
-  const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-    ? "video/webm;codecs=vp9"
-    : "video/webm";
-  const recorder = new MediaRecorder(stream, { mimeType });
-  const chunks = [];
-
-  recorder.ondataavailable = (ev) => {
-    if (ev.data.size > 0) chunks.push(ev.data);
+function getExportDimensions(resolution) {
+  const maxWidth = resolution === "source" ? drawCanvas.width : Number(resolution);
+  const scale = Math.min(1, maxWidth / drawCanvas.width);
+  return {
+    width: Math.max(2, Math.floor(drawCanvas.width * scale / 2) * 2),
+    height: Math.max(2, Math.floor(drawCanvas.height * scale / 2) * 2)
   };
+}
 
-  recorder.onstop = async () => {
-    const blob = new Blob(chunks, { type: "video/webm" });
+async function encodeAnimation(ffmpeg, format, dimensions, fps) {
+  const jobId = Date.now().toString(36);
+  const filesToClean = [];
+  const exportCanvas = document.createElement("canvas");
+  exportCanvas.width = dimensions.width;
+  exportCanvas.height = dimensions.height;
+  const exportCtx = exportCanvas.getContext("2d");
+  const framePattern = `frame-${jobId}-%06d.png`;
+  const outputPath = `animation-${jobId}.${format.extension}`;
+
+  try {
+    for (let index = 0; index < frames.length; index++) {
+      exportStatus.textContent = `Preparing frames ${index + 1}/${frames.length}...`;
+      exportCtx.fillStyle = "#ffffff";
+      exportCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+      helperCtx.putImageData(frames[index], 0, 0);
+      exportCtx.drawImage(helperCanvas, 0, 0, exportCanvas.width, exportCanvas.height);
+
+      const framePath = `frame-${jobId}-${String(index).padStart(6, "0")}.png`;
+      await ffmpeg.writeFile(framePath, await canvasToPngBytes(exportCanvas));
+      filesToClean.push(framePath);
+    }
+
+    const args = [
+      "-framerate", String(fps),
+      "-start_number", "0",
+      "-i", framePattern,
+      "-frames:v", String(frames.length)
+    ];
+
+    if (format.extension === "gif") {
+      args.push(
+        "-filter_complex", "[0:v]split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
+        "-loop", "0",
+        "-f", format.muxer,
+        outputPath
+      );
+    } else {
+      const codecArguments = format.extension === "webm"
+        ? ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "0", "-crf", "32"]
+        : format.extension === "avi"
+          ? ["-c:v", "mpeg4", "-q:v", "5"]
+          : ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "23"];
+      args.push("-pix_fmt", "yuv420p", ...codecArguments, "-f", format.muxer, outputPath);
+    }
+
+    filesToClean.push(outputPath);
+    exportStatus.textContent = "Encoding animation...";
+    const exitCode = await ffmpeg.exec(args);
+    if (exitCode !== 0) throw new Error(`Encoder exited with code ${exitCode}.`);
+
+    const output = await ffmpeg.readFile(outputPath);
+    if (!(output instanceof Uint8Array)) throw new Error("The encoder returned an invalid file.");
+    return new Blob([output], { type: format.mimeType });
+  } finally {
+    for (const path of filesToClean) {
+      try {
+        await ffmpeg.deleteFile(path);
+      } catch (error) {
+        console.warn(`Could not remove temporary encoder file ${path}.`, error);
+      }
+    }
+  }
+}
+
+exportBtn.addEventListener("click", () => {
+  if (playTimer || isExporting) return;
+  commitSelection();
+  saveCurrentFrame();
+  exportStatus.textContent = "";
+  delete exportStatus.dataset.error;
+  exportDialog.showModal();
+});
+
+cancelExportBtn.addEventListener("click", () => {
+  if (!isExporting) exportDialog.close();
+});
+
+exportDialog.addEventListener("cancel", (event) => {
+  if (isExporting) event.preventDefault();
+});
+
+confirmExportBtn.addEventListener("click", async () => {
+  if (isExporting || frames.length === 0) return;
+
+  const format = exportFormats[exportFormatInput.value];
+  if (!format) {
+    exportStatus.textContent = "Choose a supported file type.";
+    exportStatus.dataset.error = "true";
+    return;
+  }
+
+  isExporting = true;
+  confirmExportBtn.disabled = true;
+  cancelExportBtn.disabled = true;
+  exportFormatInput.disabled = true;
+  exportResolutionInput.disabled = true;
+  exportStatus.textContent = "Choose where to save the animation...";
+  delete exportStatus.dataset.error;
+
+  try {
+    let fileHandle = null;
+    if (typeof window.showSaveFilePicker === "function") {
+      try {
+        fileHandle = await window.showSaveFilePicker({
+          suggestedName: `animation.${format.extension}`,
+          types: [{
+            description: `${format.extension.toUpperCase()} Animation`,
+            accept: { [format.mimeType]: [`.${format.extension}`] }
+          }]
+        });
+      } catch (error) {
+        if (error.name === "AbortError") {
+          exportStatus.textContent = "Export cancelled.";
+          return;
+        }
+        throw error;
+      }
+    }
+
+    const dimensions = getExportDimensions(exportResolutionInput.value);
+    const fps = Math.min(60, Math.max(1, Number(document.getElementById("fpsInput").value) || 12));
+    exportStatus.textContent = "Loading encoder (about 35 MB on the first export)...";
+    const ffmpeg = await getFFmpeg();
+    const blob = await encodeAnimation(ffmpeg, format, dimensions, fps);
 
     if (fileHandle) {
-      // 2. Write directly to the file location chosen in "Save As"
       const writable = await fileHandle.createWritable();
       await writable.write(blob);
       await writable.close();
     } else {
-      // Fallback for browsers without showSaveFilePicker (e.g., Firefox/Safari)
       const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "animation.webm";
-      a.click();
-      URL.revokeObjectURL(url);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `animation.${format.extension}`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
-    btn.disabled = false;
-    btn.textContent = originalText;
-  };
-
-  recorder.start();
-
-  // Draw each frame in order at the chosen FPS
-  for (let i = 0; i < frames.length; i++) {
-    exportCtx.fillStyle = "#ffffff";
-    exportCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
-
-    helperCtx.putImageData(frames[i], 0, 0);
-    exportCtx.drawImage(helperCanvas, 0, 0);
-
-    await new Promise((r) => setTimeout(r, 1000 / fps));
+    exportStatus.textContent =
+      `Saved ${format.extension.toUpperCase()} at ${dimensions.width} x ${dimensions.height}.`;
+  } catch (error) {
+    exportStatus.textContent = `Export failed: ${error.message}`;
+    exportStatus.dataset.error = "true";
+  } finally {
+    isExporting = false;
+    confirmExportBtn.disabled = false;
+    cancelExportBtn.disabled = false;
+    exportFormatInput.disabled = false;
+    exportResolutionInput.disabled = false;
   }
-
-  recorder.stop();
-};
+});
 
 const selectionBox = document.getElementById('selectionBox');
 const selectBtn = document.getElementById('selectBtn');
@@ -452,6 +682,7 @@ let selState = 'idle';   // 'idle' | 'selecting' | 'selected' | 'moving'
 let selRect = { x: 0, y: 0, w: 0, h: 0 };
 let dragStart = { x: 0, y: 0 };
 let baseImageData = null; // Stores canvas state behind the floating selection
+let selectionHistoryRecorded = false;
 
 // Activate Select Tool
 selectBtn.addEventListener('click', () => {
@@ -507,6 +738,7 @@ drawCanvas.addEventListener('pointerdown', (e) => {
     pos.y >= selRect.y && pos.y <= selRect.y + selRect.h
   ) {
     selState = 'moving';
+    selectionHistoryRecorded = false;
     dragStart = { x: pos.x - selRect.x, y: pos.y - selRect.y };
     return;
   }
@@ -531,6 +763,10 @@ window.addEventListener('pointermove', (e) => {
     selRect.h = Math.abs(pos.y - dragStart.y);
     updateBoxUI();
   } else if (selState === 'moving') {
+    if (!selectionHistoryRecorded) {
+      recordHistory();
+      selectionHistoryRecorded = true;
+    }
     selRect.x = pos.x - dragStart.x;
     selRect.y = pos.y - dragStart.y;
     updateBoxUI();
@@ -668,6 +904,174 @@ const waveCtx = waveCanvas.getContext('2d');
 
 let wavePeaks = []; // Stores normalized peak heights (0 to 1)
 let decodedAudioBuffer = null;
+let bgAudioUrl = null;
+let bgAudioFileName = null;
+
+const exportProjectBtn = document.getElementById("exportProjectBtn");
+const importProjectBtn = document.getElementById("importProjectBtn");
+const projectInput = document.getElementById("projectInput");
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error("Unable to read project audio."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function imageDataToDataUrl(imageData) {
+  helperCtx.putImageData(imageData, 0, 0);
+  return helperCanvas.toDataURL("image/png");
+}
+
+async function createProjectFile() {
+  const projectFrames = frames.map(imageDataToDataUrl);
+  const audio = bgAudio.src
+    ? {
+        name: bgAudioFileName,
+        data: await blobToDataUrl(await fetch(bgAudio.src).then((response) => {
+          if (!response.ok) throw new Error("Unable to read the project's audio.");
+          return response.blob();
+        }))
+      }
+    : null;
+
+  return new Blob([JSON.stringify({
+    format: "astroproj",
+    version: 1,
+    width: drawCanvas.width,
+    height: drawCanvas.height,
+    fps: Number(document.getElementById("fpsInput").value) || 12,
+    frames: projectFrames,
+    audio
+  })], { type: "application/json" });
+}
+
+exportProjectBtn.addEventListener("click", async () => {
+  if (playTimer) return;
+
+  commitSelection();
+  saveCurrentFrame();
+
+  try {
+    let fileHandle = null;
+    if (typeof window.showSaveFilePicker === "function") {
+      try {
+        fileHandle = await window.showSaveFilePicker({
+          suggestedName: "animation.astroproj",
+          types: [{
+            description: "Astroping Project",
+            accept: { "application/json": [".astroproj"] }
+          }]
+        });
+      } catch (error) {
+        if (error.name === "AbortError") return;
+        throw error;
+      }
+    }
+
+    const projectFile = await createProjectFile();
+    if (fileHandle) {
+      const writable = await fileHandle.createWritable();
+      await writable.write(projectFile);
+      await writable.close();
+    } else {
+      const url = URL.createObjectURL(projectFile);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "animation.astroproj";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+  } catch (error) {
+    alert(`Could not export project: ${error.message}`);
+  }
+});
+
+function decodeProjectAudio(audio) {
+  if (audio === null) return null;
+  if (!audio || typeof audio.name !== "string" || !audio.name ||
+      typeof audio.data !== "string" ||
+      !/^data:(?:audio\/[a-zA-Z0-9.+-]+|application\/octet-stream);base64,[A-Za-z0-9+/]*={0,2}$/.test(audio.data)) {
+    throw new Error("The project contains invalid audio data.");
+  }
+
+  const [header, encoded] = audio.data.split(",", 2);
+  const mimeType = header.slice(5, header.indexOf(";"));
+  const binary = atob(encoded);
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  return new File([bytes], audio.name, { type: mimeType });
+}
+
+async function decodeProjectFrame(dataUrl) {
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/png;base64,")) {
+    throw new Error("The project contains an invalid frame.");
+  }
+
+  const image = new Image();
+  image.src = dataUrl;
+  await image.decode();
+  if (image.width !== drawCanvas.width || image.height !== drawCanvas.height) {
+    throw new Error("The project frame dimensions do not match this canvas.");
+  }
+
+  const frameCanvas = document.createElement("canvas");
+  frameCanvas.width = drawCanvas.width;
+  frameCanvas.height = drawCanvas.height;
+  const frameCtx = frameCanvas.getContext("2d", { willReadFrequently: true });
+  frameCtx.drawImage(image, 0, 0);
+  return frameCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+}
+
+async function parseProjectFile(file) {
+  const project = JSON.parse(await file.text());
+  if (!project || project.format !== "astroproj" || project.version !== 1) {
+    throw new Error("This is not a supported .astroproj file.");
+  }
+  if (project.width !== drawCanvas.width || project.height !== drawCanvas.height) {
+    throw new Error("This project uses canvas dimensions that are not supported.");
+  }
+  if (!Number.isFinite(project.fps) || project.fps < 1 || project.fps > 60) {
+    throw new Error("The project contains an invalid frame rate.");
+  }
+  if (!Array.isArray(project.frames) || project.frames.length === 0) {
+    throw new Error("The project does not contain any frames.");
+  }
+
+  const audioFile = decodeProjectAudio(project.audio);
+  const loadedFrames = await Promise.all(project.frames.map(decodeProjectFrame));
+  return { fps: project.fps, frames: loadedFrames, audioFile };
+}
+
+importProjectBtn.addEventListener("click", () => {
+  if (!playTimer) projectInput.click();
+});
+
+projectInput.addEventListener("change", async () => {
+  const file = projectInput.files[0];
+  projectInput.value = "";
+  if (!file) return;
+
+  try {
+    const project = await parseProjectFile(file);
+    commitSelection();
+    saveCurrentFrame();
+    frames = project.frames;
+    currentFrame = 0;
+    clearHistory();
+    document.getElementById("fpsInput").value = project.fps;
+    loadFrame(0, true);
+
+    if (project.audioFile) {
+      await loadAudioFile(project.audioFile);
+    } else {
+      clearAudioFile();
+    }
+  } catch (error) {
+    alert(`Could not import project: ${error.message}`);
+  }
+});
 
 audioUploadBtn.addEventListener('click', () => audioInput.click());
 
@@ -677,25 +1081,30 @@ bgAudio.addEventListener('ended', () => {
   playTimer = null;
   document.getElementById("playBtn").textContent = "Play";
   drawWaveform(1);
+  updateHistoryButtons();
 });
 
-// 1. Decode audio file into peaks when uploaded
-audioInput.addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-
-  const url = URL.createObjectURL(file);
+async function loadAudioFile(file) {
   bgAudio.pause();
+  if (bgAudioUrl) URL.revokeObjectURL(bgAudioUrl);
+  bgAudioUrl = URL.createObjectURL(file);
   bgAudio.currentTime = 0;
-  bgAudio.src = url;
+  bgAudio.src = bgAudioUrl;
+  bgAudioFileName = file.name;
   audioFileName.textContent = file.name;
+  decodedAudioBuffer = null;
+  wavePeaks = [];
+  drawWaveform(0);
 
-  // Read raw audio bytes and decode waveform
   try {
     const arrayBuffer = await file.arrayBuffer();
     const tempCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const audioBuffer = await tempCtx.decodeAudioData(arrayBuffer);
-    await tempCtx.close();
+    let audioBuffer;
+    try {
+      audioBuffer = await tempCtx.decodeAudioData(arrayBuffer);
+    } finally {
+      await tempCtx.close();
+    }
     decodedAudioBuffer = audioBuffer;
     extractPeaks(audioBuffer);
     drawWaveform(0);
@@ -704,6 +1113,24 @@ audioInput.addEventListener('change', async (e) => {
     drawWaveform(0);
     audioFileName.textContent = `${file.name} (could not decode)`;
   }
+}
+
+function clearAudioFile() {
+  bgAudio.pause();
+  if (bgAudioUrl) URL.revokeObjectURL(bgAudioUrl);
+  bgAudioUrl = null;
+  bgAudio.removeAttribute("src");
+  bgAudio.load();
+  bgAudioFileName = null;
+  decodedAudioBuffer = null;
+  wavePeaks = [];
+  audioFileName.textContent = "No audio";
+  drawWaveform(0);
+}
+
+audioInput.addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (file) await loadAudioFile(file);
 });
 
 // 2. Sample the audio buffer into clean bars across the canvas width

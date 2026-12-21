@@ -272,3 +272,74 @@ input[type="number"] {
   cursor: pointer;
   margin-left: 8px;
 }
+
+.export-dialog {
+  width: min(420px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--text-color), transparent 70%);
+  border-radius: 12px;
+  background: var(--bg-color);
+  color: var(--text-color);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.4);
+}
+
+.export-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(2px);
+}
+
+.export-dialog-content {
+  display: grid;
+  gap: 10px;
+  padding: 22px;
+}
+
+.export-dialog-content h2 {
+  margin: 0 0 6px;
+}
+
+.export-dialog-content label {
+  font-weight: 600;
+}
+
+.export-dialog-content select {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--text-color), transparent 65%);
+  border-radius: 6px;
+  background: var(--bg-color);
+  color: var(--text-color);
+  font-size: 1rem;
+}
+
+.export-note,
+.export-status {
+  margin: 2px 0;
+  font-size: 0.9rem;
+}
+
+.export-status {
+  min-height: 1.3em;
+}
+
+.export-status[data-error="true"] {
+  color: #ef4444;
+}
+
+.export-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.export-confirm-btn {
+  background: #2563eb;
+  color: #fff;
+}
+
+.export-dialog button:disabled,
+.export-dialog select:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}

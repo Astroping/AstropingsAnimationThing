@@ -80,7 +80,10 @@
     <button id="prevBtn">&lt; Prev</button>
     <span id="frameIndicator">Frame 1 / 1</span>
     <button id="nextBtn">Next &gt;</button>
-    <button id="exportBtn">Export WebM</button>
+    <button id="exportBtn">Export Animation</button>
+    <button id="exportProjectBtn">Export Project</button>
+    <button id="importProjectBtn">Import Project</button>
+    <input type="file" id="projectInput" accept=".astroproj,application/json" hidden />
     <button id="dupFrameBtn">Duplicate</button>
     <button id="delFrameBtn">Delete</button>
     <label>FPS <input type="number" id="fpsInput" min="1" max="60" value="12" /></label>
@@ -89,6 +92,34 @@
     <input type="file" id="audioInput" accept="audio/*" hidden />
     <span id="audioFileName">No audio</span>
   </div>
+
+  <dialog id="exportDialog" class="export-dialog" aria-labelledby="exportDialogTitle">
+    <div class="export-dialog-content">
+      <h2 id="exportDialogTitle">Export Animation</h2>
+      <label for="exportFormatInput">File type</label>
+      <select id="exportFormatInput">
+        <option value="webm">WebM</option>
+        <option value="mp4">MP4</option>
+        <option value="gif">GIF</option>
+        <option value="mov">MOV</option>
+        <option value="mkv">MKV</option>
+        <option value="avi">AVI</option>
+      </select>
+      <label for="exportResolutionInput">Resolution</label>
+      <select id="exportResolutionInput">
+        <option value="source">Original (1080 x 720)</option>
+        <option value="720">720 wide</option>
+        <option value="480">480 wide</option>
+        <option value="360">360 wide</option>
+      </select>
+      <p class="export-note">Uses the current FPS setting. First export requires internet access to download the encoder (about 35 MB).</p>
+      <p id="exportStatus" class="export-status" role="status" aria-live="polite"></p>
+      <div class="export-dialog-actions">
+        <button type="button" id="cancelExportBtn">Cancel</button>
+        <button type="button" id="confirmExportBtn" class="export-confirm-btn">Export</button>
+      </div>
+    </div>
+  </dialog>
 
   <!-- Visible Horizontal Frame Timeline -->
   <div class="timeline-wrapper">
