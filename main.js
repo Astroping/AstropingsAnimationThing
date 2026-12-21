@@ -440,6 +440,191 @@ document.getElementById("exportBtn").onclick = async (e) => {
   recorder.stop();
 };
 
+const exportProjectBtn = document.getElementById("exportProjectBtn");
+const importProjectBtn = document.getElementById("importProjectBtn");
+const projectInput = document.getElementById("projectInput");
+
+function imageDataToPng(imageData) {
+  helperCtx.putImageData(imageData, 0, 0);
+  return helperCanvas.toDataURL("image/png");
+}
+
+function decodeProjectImage(dataUrl) {
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/png;base64,")) {
+    throw new Error("Project contains an invalid frame image.");
+  }
+
+  return fetch(dataUrl)
+    .then((response) => response.blob())
+    .then(async (blob) => {
+      const bitmap = await createImageBitmap(blob);
+      if (bitmap.width !== drawCanvas.width || bitmap.height !== drawCanvas.height) {
+        bitmap.close();
+        throw new Error("Project frame dimensions do not match this canvas.");
+      }
+
+      helperCtx.clearRect(0, 0, helperCanvas.width, helperCanvas.height);
+      helperCtx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return helperCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+    });
+}
+
+function dataUrlToBlob(dataUrl) {
+  const match = /^data:([a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+);base64,([a-zA-Z0-9+/]*={0,2})$/.exec(dataUrl);
+  if (!match) throw new Error("Project contains invalid audio data.");
+
+  const binary = atob(match[2]);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: match[1] });
+}
+
+async function saveProjectAudio(audioProject) {
+  if (bgAudioObjectUrl) URL.revokeObjectURL(bgAudioObjectUrl);
+  bgAudioObjectUrl = null;
+  bgAudio.pause();
+  bgAudio.currentTime = 0;
+  audioDataUrl = null;
+  audioFileNameValue = "";
+  wavePeaks = [];
+  decodedAudioBuffer = null;
+
+  if (!audioProject) {
+    bgAudio.removeAttribute("src");
+    bgAudio.load();
+    audioFileName.textContent = "No audio";
+    drawWaveform(0);
+    return;
+  }
+
+  const blob = dataUrlToBlob(audioProject.data);
+  audioDataUrl = audioProject.data;
+  audioFileNameValue = audioProject.name;
+  audioFileName.textContent = audioProject.name;
+  bgAudioObjectUrl = URL.createObjectURL(blob);
+  bgAudio.src = bgAudioObjectUrl;
+
+  try {
+    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    let audioBuffer;
+    try {
+      audioBuffer = await audioContext.decodeAudioData(await blob.arrayBuffer());
+    } finally {
+      await audioContext.close();
+    }
+    decodedAudioBuffer = audioBuffer;
+    extractPeaks(audioBuffer);
+    drawWaveform(0);
+  } catch (error) {
+    wavePeaks = [];
+    drawWaveform(0);
+    audioFileName.textContent = `${audioProject.name} (could not decode)`;
+  }
+}
+
+exportProjectBtn.addEventListener("click", async () => {
+  if (playTimer || frames.length === 0) return;
+
+  let fileHandle = null;
+  if ("showSaveFilePicker" in window) {
+    try {
+      fileHandle = await window.showSaveFilePicker({
+        suggestedName: "animation.astproj",
+        types: [{ description: "Astroping Project", accept: { "application/json": [".astproj"] } }]
+      });
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      throw error;
+    }
+  }
+
+  commitSelection();
+  saveCurrentFrame();
+  const project = {
+    format: "astproj",
+    version: 1,
+    width: drawCanvas.width,
+    height: drawCanvas.height,
+    fps: Math.min(60, Math.max(1, Number(document.getElementById("fpsInput").value) || 12)),
+    currentFrame,
+    onionEnabled,
+    frames: frames.map(imageDataToPng),
+    audio: audioDataUrl ? { name: audioFileNameValue, data: audioDataUrl } : null
+  };
+  const blob = new Blob([JSON.stringify(project)], { type: "application/json" });
+
+  if (fileHandle) {
+    const writable = await fileHandle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+  } else {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "animation.astproj";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+});
+
+importProjectBtn.addEventListener("click", () => projectInput.click());
+projectInput.addEventListener("change", async () => {
+  const file = projectInput.files[0];
+  if (!file) return;
+
+  try {
+    const project = JSON.parse(await file.text());
+    if (
+      project?.format !== "astproj" ||
+      project.version !== 1 ||
+      project.width !== drawCanvas.width ||
+      project.height !== drawCanvas.height ||
+      !Number.isFinite(project.fps) ||
+      project.fps < 1 ||
+      project.fps > 60 ||
+      !Array.isArray(project.frames) ||
+      project.frames.length === 0 ||
+      !Number.isInteger(project.currentFrame) ||
+      project.currentFrame < 0 ||
+      project.currentFrame >= project.frames.length ||
+      typeof project.onionEnabled !== "boolean"
+    ) {
+      throw new Error("This is not a supported Astroping project.");
+    }
+
+    const importedFrames = await Promise.all(project.frames.map(decodeProjectImage));
+    if (project.audio !== null && (
+      !project.audio ||
+      typeof project.audio.name !== "string" ||
+      typeof project.audio.data !== "string"
+    )) {
+      throw new Error("Project audio data is invalid.");
+    }
+    if (project.audio) dataUrlToBlob(project.audio.data);
+
+    if (playTimer) {
+      clearInterval(playTimer);
+      playTimer = null;
+      document.getElementById("playBtn").textContent = "Play";
+    }
+    commitSelection();
+    frames = importedFrames;
+    currentFrame = project.currentFrame;
+    onionEnabled = project.onionEnabled;
+    document.getElementById("fpsInput").value = project.fps;
+    const onionBtn = document.getElementById("onionBtn");
+    onionBtn.textContent = `Onion Skin: ${onionEnabled ? "ON" : "OFF"}`;
+    onionBtn.classList.toggle("active", onionEnabled);
+    await saveProjectAudio(project.audio);
+    loadFrame(currentFrame, true);
+  } catch (error) {
+    alert(`Could not import project: ${error.message}`);
+  } finally {
+    projectInput.value = "";
+  }
+});
+
 const selectionBox = document.getElementById('selectionBox');
 const selectBtn = document.getElementById('selectBtn');
 
@@ -663,6 +848,9 @@ const audioInput = document.getElementById('audioInput');
 const audioFileName = document.getElementById('audioFileName');
 
 let bgAudio = new Audio();
+let bgAudioObjectUrl = null;
+let audioDataUrl = null;
+let audioFileNameValue = "";
 const waveCanvas = document.getElementById('waveformCanvas');
 const waveCtx = waveCanvas.getContext('2d');
 
@@ -684,17 +872,26 @@ audioInput.addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
 
-  const url = URL.createObjectURL(file);
+  if (bgAudioObjectUrl) URL.revokeObjectURL(bgAudioObjectUrl);
+  bgAudioObjectUrl = URL.createObjectURL(file);
   bgAudio.pause();
   bgAudio.currentTime = 0;
-  bgAudio.src = url;
+  bgAudio.src = bgAudioObjectUrl;
+  audioDataUrl = null;
+  audioFileNameValue = file.name;
   audioFileName.textContent = file.name;
 
   // Read raw audio bytes and decode waveform
   try {
     const arrayBuffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuffer);
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    audioDataUrl = `data:${file.type || "application/octet-stream"};base64,${btoa(binary)}`;
     const tempCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const audioBuffer = await tempCtx.decodeAudioData(arrayBuffer);
+    const audioBuffer = await tempCtx.decodeAudioData(arrayBuffer.slice(0));
     await tempCtx.close();
     decodedAudioBuffer = audioBuffer;
     extractPeaks(audioBuffer);
