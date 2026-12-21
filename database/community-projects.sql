@@ -1,0 +1,30 @@
+create table if not exists public.community_projects (
+  id uuid primary key default gen_random_uuid(),
+  title text not null check (char_length(btrim(title)) between 1 and 80),
+  author text not null check (char_length(btrim(author)) between 1 and 60),
+  description text not null default '' check (char_length(description) <= 280),
+  project jsonb not null check (octet_length(project::text) <= 8000000),
+  is_published boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+alter table public.community_projects enable row level security;
+grant select, insert on public.community_projects to anon, authenticated;
+revoke update, delete, truncate, references, trigger
+  on public.community_projects from anon, authenticated;
+
+drop policy if exists "Anyone can read published community projects"
+  on public.community_projects;
+create policy "Anyone can read published community projects"
+  on public.community_projects
+  for select
+  to anon, authenticated
+  using (is_published = true);
+
+drop policy if exists "Anyone can submit community projects"
+  on public.community_projects;
+create policy "Anyone can submit community projects"
+  on public.community_projects
+  for insert
+  to anon, authenticated
+  with check (is_published = false);

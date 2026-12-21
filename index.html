@@ -42,12 +42,32 @@
           <p class="eyebrow">MADE BY THE COMMUNITY</p>
           <h2 id="communityHeading">Community projects</h2>
         </div>
-        <a class="text-link" href="https://github.com/Astroping/AstropingsAnimationThing/blob/main/community-projects/README.md" target="_blank" rel="noopener noreferrer">How to publish</a>
+        <button id="openSubmissionDialogBtn" class="primary-button" type="button">Submit a project</button>
       </div>
       <p id="communityStatus" class="section-status" role="status" aria-live="polite">Loading community projects...</p>
       <div id="communityGrid" class="project-grid"></div>
     </section>
   </main>
+
+  <dialog id="communitySubmissionDialog" class="export-dialog" aria-labelledby="communitySubmissionTitle">
+    <form id="communitySubmissionForm" class="export-dialog-content">
+      <h2 id="communitySubmissionTitle">Submit a community project</h2>
+      <p class="export-note">Your project will be reviewed before it appears in the public gallery. Do not include personal or sensitive information.</p>
+      <label for="submissionFileInput">Project file (.astroproj)</label>
+      <input id="submissionFileInput" type="file" accept=".astroproj,application/json" required>
+      <label for="submissionTitleInput">Project title</label>
+      <input id="submissionTitleInput" type="text" maxlength="80" required>
+      <label for="submissionAuthorInput">Your name</label>
+      <input id="submissionAuthorInput" type="text" maxlength="60" required>
+      <label for="submissionDescriptionInput">Description (optional)</label>
+      <textarea id="submissionDescriptionInput" maxlength="280" rows="3"></textarea>
+      <p id="submissionStatus" class="export-status" role="status" aria-live="polite"></p>
+      <div class="export-dialog-actions">
+        <button id="cancelSubmissionBtn" type="button">Cancel</button>
+        <button id="submitProjectBtn" class="export-confirm-btn" type="submit">Submit</button>
+      </div>
+    </form>
+  </dialog>
 
   <main id="editorView" class="editor-view" hidden>
     <header class="editor-header">
@@ -176,6 +196,7 @@
   </div>
   </main>
 
+<script src="community-config.js"></script>
 <script src="main.js"></script>
 </body>
 </html>

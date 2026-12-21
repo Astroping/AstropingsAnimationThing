@@ -1229,6 +1229,9 @@ const PROJECT_DATABASE = "astroping-animation-projects";
 const PROJECT_STORE = "projects";
 const COMMUNITY_INDEX_URL = "community-projects/index.json";
 const COMMUNITY_PROJECTS_BASE_URL = "community-projects/";
+const COMMUNITY_PROJECT_MAX_BYTES = 8 * 1024 * 1024;
+const communityDatabaseUrl = (window.COMMUNITY_DATABASE_URL || "").trim().replace(/\/+$/, "");
+const communityDatabaseAnonKey = (window.COMMUNITY_DATABASE_ANON_KEY || "").trim();
 const homeView = document.getElementById("homeView");
 const editorView = document.getElementById("editorView");
 const projectGrid = document.getElementById("projectGrid");
@@ -1236,7 +1239,31 @@ const communityGrid = document.getElementById("communityGrid");
 const libraryStatus = document.getElementById("libraryStatus");
 const communityStatus = document.getElementById("communityStatus");
 const projectSaveStatus = document.getElementById("projectSaveStatus");
+const communitySubmissionDialog = document.getElementById("communitySubmissionDialog");
+const communitySubmissionForm = document.getElementById("communitySubmissionForm");
+const submissionStatus = document.getElementById("submissionStatus");
+const submitProjectBtn = document.getElementById("submitProjectBtn");
 let projectDatabasePromise = null;
+
+function isCommunityDatabaseConfigured() {
+  if (!communityDatabaseUrl || !communityDatabaseAnonKey) return false;
+  try {
+    return new URL(communityDatabaseUrl).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function communityDatabaseRequest(path, options = {}) {
+  return fetch(`${communityDatabaseUrl}/rest/v1/${path}`, {
+    ...options,
+    headers: {
+      apikey: communityDatabaseAnonKey,
+      Authorization: `Bearer ${communityDatabaseAnonKey}`,
+      ...(options.headers || {})
+    }
+  });
+}
 
 function openProjectDatabase() {
   if (!("indexedDB" in window)) {
@@ -1587,13 +1614,43 @@ async function loadCommunityProjects() {
       };
     });
 
+    if (isCommunityDatabaseConfigured()) {
+      const databaseResponse = await communityDatabaseRequest(
+        "community_projects?select=id,title,author,description,project&is_published=eq.true&order=created_at.desc&limit=100"
+      );
+      if (!databaseResponse.ok) {
+        throw new Error(`Community database request failed (${databaseResponse.status}).`);
+      }
+      const databaseProjects = await databaseResponse.json();
+      if (!Array.isArray(databaseProjects)) {
+        throw new Error("The community database returned an invalid project list.");
+      }
+      projects.unshift(...databaseProjects.map((project) => {
+        if (!project || typeof project.id !== "string" ||
+            typeof project.title !== "string" || typeof project.author !== "string" ||
+            typeof project.description !== "string" ||
+            !project.project || typeof project.project !== "object" || Array.isArray(project.project)) {
+          throw new Error("The community database contains an invalid project.");
+        }
+        return {
+          id: project.id,
+          title: project.title,
+          author: project.author,
+          description: project.description,
+          project: project.project
+        };
+      }));
+    }
+
     communityGrid.replaceChildren(...projects.map((project) => createProjectCard(project, {
       isCommunity: true,
       onOpen: () => openCommunityProject(project)
     })));
     setHomeStatus(communityStatus, projects.length
       ? ""
-      : "No community projects yet. See “How to publish” to submit one through GitHub.");
+      : isCommunityDatabaseConfigured()
+        ? "No community projects yet. Submit one from the website."
+        : "Community submissions are not configured yet. The site owner must connect a database first.");
   } catch (error) {
     setHomeStatus(communityStatus, `Could not load community projects: ${error.message}`, true);
   }
@@ -1602,10 +1659,15 @@ async function loadCommunityProjects() {
 async function openCommunityProject(project) {
   setHomeStatus(communityStatus, `Opening "${project.title}"...`);
   try {
-    const url = new URL(`${COMMUNITY_PROJECTS_BASE_URL}${encodeURIComponent(project.file)}`, document.baseURI);
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`Project download failed (${response.status}).`);
-    const file = new File([await response.blob()], project.file, { type: "application/json" });
+    let file;
+    if (project.project) {
+      file = new File([JSON.stringify(project.project)], `${project.id}.astroproj`, { type: "application/json" });
+    } else {
+      const url = new URL(`${COMMUNITY_PROJECTS_BASE_URL}${encodeURIComponent(project.file)}`, document.baseURI);
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`Project download failed (${response.status}).`);
+      file = new File([await response.blob()], project.file, { type: "application/json" });
+    }
     const parsedProject = await parseProjectFile(file);
     await loadProjectIntoEditor(parsedProject, createProjectId(), project.title, true);
     await persistActiveProject();
@@ -1614,6 +1676,62 @@ async function openCommunityProject(project) {
     setHomeStatus(communityStatus, `Could not open community project: ${error.message}`, true);
   }
 }
+
+function setSubmissionStatus(message, isError = false) {
+  submissionStatus.textContent = message;
+  submissionStatus.dataset.error = String(isError);
+}
+
+document.getElementById("openSubmissionDialogBtn").disabled = !isCommunityDatabaseConfigured();
+document.getElementById("openSubmissionDialogBtn").addEventListener("click", () => {
+  communitySubmissionForm.reset();
+  setSubmissionStatus("");
+  communitySubmissionDialog.showModal();
+});
+document.getElementById("cancelSubmissionBtn").addEventListener("click", () => {
+  communitySubmissionDialog.close();
+});
+communitySubmissionForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const [file] = document.getElementById("submissionFileInput").files;
+  const title = document.getElementById("submissionTitleInput").value.trim();
+  const author = document.getElementById("submissionAuthorInput").value.trim();
+  const description = document.getElementById("submissionDescriptionInput").value.trim();
+
+  if (!isCommunityDatabaseConfigured()) {
+    setSubmissionStatus("Website submissions are not configured yet.", true);
+    return;
+  }
+  if (!file || file.size > COMMUNITY_PROJECT_MAX_BYTES) {
+    setSubmissionStatus("Choose a project file smaller than 8 MB.", true);
+    return;
+  }
+  if (!title || title.length > 80 || !author || author.length > 60 || description.length > 280) {
+    setSubmissionStatus("Check the title, name, and description lengths.", true);
+    return;
+  }
+
+  submitProjectBtn.disabled = true;
+  setSubmissionStatus("Validating and submitting your project...");
+  try {
+    await parseProjectFile(file);
+    const project = JSON.parse(await file.text());
+    const response = await communityDatabaseRequest("community_projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+      body: JSON.stringify({ title, author, description, project })
+    });
+    if (!response.ok) {
+      throw new Error(`Submission failed (${response.status}). Check the project file and try again.`);
+    }
+    communitySubmissionDialog.close();
+    setHomeStatus(communityStatus, "Submission received. It will appear in the gallery after review.");
+  } catch (error) {
+    setSubmissionStatus(`Could not submit project: ${error.message}`, true);
+  } finally {
+    submitProjectBtn.disabled = false;
+  }
+});
 
 document.getElementById("newProjectBtn").addEventListener("click", () => startNewProject());
 document.getElementById("backToProjectsBtn").addEventListener("click", returnToProjects);

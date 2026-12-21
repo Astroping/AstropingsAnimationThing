@@ -1,22 +1,18 @@
-# Community projects
+# Community project submissions
 
-The project gallery on the website is read-only. To share an animation, submit it to this repository through a GitHub pull request; visitors cannot publish from the website.
+Visitors submit projects through the website. Submissions are stored in Supabase and remain hidden until approved.
 
-1. In the animation editor, choose **Export Project** to create an `.astroproj` file.
-2. Add that file to this folder.
-3. Add an entry to `index.json` with the file name, title, author name, and an optional short description:
+## One-time setup
 
-   ```json
-   [
-     {
-       "file": "my-animation.astroproj",
-       "title": "My animation",
-       "author": "Your name",
-       "description": "A short description"
-     }
-   ]
-   ```
+1. Create a Supabase project.
+2. Open the Supabase SQL Editor and run [`database/community-projects.sql`](../database/community-projects.sql).
+3. In `community-config.js`, set `COMMUNITY_DATABASE_URL` and `COMMUNITY_DATABASE_ANON_KEY` using the project's URL and publishable (anon) key.
+4. Deploy the site. The community gallery and its **Submit a project** form are enabled once these settings are present.
 
-4. Open a pull request. After it is merged, the project will appear in the community gallery.
+The publishable key is intended for browser use. Never put a Supabase `service_role` key in this file. Row-level security lets anyone submit a project and read only published projects; visitors cannot edit or delete submissions.
 
-Projects in this folder are public. Do not include personal or sensitive information in a project or its audio.
+## Reviewing submissions
+
+In the Supabase Table Editor, open `community_projects` and set `is_published` to `true` for submissions you want to show in the gallery. To remove an item, delete its row there. The site accepts `.astroproj` files up to 8 MB.
+
+Projects are public after approval. Tell submitters not to include personal or sensitive information in their projects or audio.
