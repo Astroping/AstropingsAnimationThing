@@ -37,6 +37,58 @@ let tool = "pen";
 let onionEnabled = true;
 let playTimer = null;
 let points = [];
+const undoStack = [];
+const redoStack = [];
+const maxHistoryEntries = 30;
+
+function updateHistoryButtons() {
+  document.getElementById("undoBtn").disabled = playTimer !== null || undoStack.length === 0;
+  document.getElementById("redoBtn").disabled = playTimer !== null || redoStack.length === 0;
+}
+
+function recordHistory() {
+  undoStack.push({ frames: frames.slice(), currentFrame });
+  if (undoStack.length > maxHistoryEntries) undoStack.shift();
+  redoStack.length = 0;
+  updateHistoryButtons();
+}
+
+function clearHistory() {
+  undoStack.length = 0;
+  redoStack.length = 0;
+  updateHistoryButtons();
+}
+
+function restoreHistory(source, destination) {
+  if (playTimer || source.length === 0) return;
+  commitSelection();
+  destination.push({ frames: frames.slice(), currentFrame });
+  const state = source.pop();
+  frames = state.frames.slice();
+  currentFrame = Math.min(state.currentFrame, frames.length - 1);
+  loadFrame(currentFrame, true);
+  updateHistoryButtons();
+}
+
+document.getElementById("undoBtn").addEventListener("click", () => {
+  restoreHistory(undoStack, redoStack);
+});
+document.getElementById("redoBtn").addEventListener("click", () => {
+  restoreHistory(redoStack, undoStack);
+});
+
+document.addEventListener("keydown", (event) => {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+  if (event.target instanceof HTMLElement &&
+      (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return;
+  if (event.key.toLowerCase() === "z") {
+    event.preventDefault();
+    restoreHistory(event.shiftKey ? redoStack : undoStack, event.shiftKey ? undoStack : redoStack);
+  } else if (event.key.toLowerCase() === "y") {
+    event.preventDefault();
+    restoreHistory(redoStack, undoStack);
+  }
+});
 
 ctx.lineCap = "round";
 ctx.lineJoin = "round";
@@ -46,6 +98,7 @@ drawCanvas.addEventListener("pointerdown", (e) => {
   if (playTimer) return;
   if (tool === "select") return;
 
+  recordHistory();
   isDrawing = true;
   drawCanvas.setPointerCapture(e.pointerId);
 
@@ -228,7 +281,9 @@ function loadFrame(index, rebuildStrip = false) {
 // --- 3. Timeline & Tool Actions ---
 function addBlankFrame() {
   if (playTimer) return;
+  commitSelection();
   saveCurrentFrame();
+  recordHistory();
   const blank = ctx.createImageData(drawCanvas.width, drawCanvas.height);
   frames.splice(currentFrame + 1, 0, blank);
   loadFrame(currentFrame + 1, true);
@@ -252,6 +307,10 @@ document.getElementById("onionBtn").onclick = (e) => {
 };
 
 document.getElementById("clearBtn").onclick = () => {
+  if (playTimer) return;
+  commitSelection();
+  saveCurrentFrame();
+  recordHistory();
   ctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
   saveCurrentFrame();
   updateSingleThumbnail(currentFrame);
@@ -266,7 +325,10 @@ document.getElementById("nextBtn").onclick = () => {
 };
 
 document.getElementById("dupFrameBtn").onclick = () => {
+  if (playTimer) return;
+  commitSelection();
   saveCurrentFrame();
+  recordHistory();
   const copy = new ImageData(
     new Uint8ClampedArray(frames[currentFrame].data),
     drawCanvas.width, drawCanvas.height
@@ -276,7 +338,10 @@ document.getElementById("dupFrameBtn").onclick = () => {
 };
 
 document.getElementById("delFrameBtn").onclick = () => {
-  if (frames.length === 1) return;
+  if (playTimer || frames.length === 1) return;
+  commitSelection();
+  saveCurrentFrame();
+  recordHistory();
   frames.splice(currentFrame, 1);
   loadFrame(Math.max(0, currentFrame - 1), true);
 };
@@ -289,6 +354,7 @@ document.getElementById("playBtn").onclick = (e) => {
     bgAudio?.pause();
     e.target.textContent = "Play";
     loadFrame(currentFrame);
+    updateHistoryButtons();
   } else {
     saveCurrentFrame();
     onionCtx.clearRect(0, 0, onionCanvas.width, onionCanvas.height);
@@ -301,11 +367,13 @@ document.getElementById("playBtn").onclick = (e) => {
     playTimer = setInterval(() => {
       loadFrame((currentFrame + 1) % frames.length);
     }, 1000 / fps);
+    updateHistoryButtons();
   }
 };
 
 // Initialize timeline on load
 renderTimeline();
+updateHistoryButtons();
 
 // --- 5. Brush Cursor Ring ---
 const brushCursor = document.getElementById("brushCursor");
@@ -614,6 +682,7 @@ let selState = 'idle';   // 'idle' | 'selecting' | 'selected' | 'moving'
 let selRect = { x: 0, y: 0, w: 0, h: 0 };
 let dragStart = { x: 0, y: 0 };
 let baseImageData = null; // Stores canvas state behind the floating selection
+let selectionHistoryRecorded = false;
 
 // Activate Select Tool
 selectBtn.addEventListener('click', () => {
@@ -669,6 +738,7 @@ drawCanvas.addEventListener('pointerdown', (e) => {
     pos.y >= selRect.y && pos.y <= selRect.y + selRect.h
   ) {
     selState = 'moving';
+    selectionHistoryRecorded = false;
     dragStart = { x: pos.x - selRect.x, y: pos.y - selRect.y };
     return;
   }
@@ -693,6 +763,10 @@ window.addEventListener('pointermove', (e) => {
     selRect.h = Math.abs(pos.y - dragStart.y);
     updateBoxUI();
   } else if (selState === 'moving') {
+    if (!selectionHistoryRecorded) {
+      recordHistory();
+      selectionHistoryRecorded = true;
+    }
     selRect.x = pos.x - dragStart.x;
     selRect.y = pos.y - dragStart.y;
     updateBoxUI();
@@ -982,8 +1056,10 @@ projectInput.addEventListener("change", async () => {
   try {
     const project = await parseProjectFile(file);
     commitSelection();
+    saveCurrentFrame();
     frames = project.frames;
     currentFrame = 0;
+    clearHistory();
     document.getElementById("fpsInput").value = project.fps;
     loadFrame(0, true);
 
@@ -1005,6 +1081,7 @@ bgAudio.addEventListener('ended', () => {
   playTimer = null;
   document.getElementById("playBtn").textContent = "Play";
   drawWaveform(1);
+  updateHistoryButtons();
 });
 
 async function loadAudioFile(file) {
