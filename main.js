@@ -1255,13 +1255,16 @@ function isCommunityDatabaseConfigured() {
 }
 
 function communityDatabaseRequest(path, options = {}) {
+  const headers = {
+    apikey: communityDatabaseAnonKey,
+    ...(communityDatabaseAnonKey.startsWith("eyJ")
+      ? { Authorization: `Bearer ${communityDatabaseAnonKey}` }
+      : {}),
+    ...(options.headers || {})
+  };
   return fetch(`${communityDatabaseUrl}/rest/v1/${path}`, {
     ...options,
-    headers: {
-      apikey: communityDatabaseAnonKey,
-      Authorization: `Bearer ${communityDatabaseAnonKey}`,
-      ...(options.headers || {})
-    }
+    headers
   });
 }
 
@@ -1722,7 +1725,10 @@ communitySubmissionForm.addEventListener("submit", async (event) => {
       body: JSON.stringify({ title, author, description, project })
     });
     if (!response.ok) {
-      throw new Error(`Submission failed (${response.status}). Check the project file and try again.`);
+      const errorDetails = (await response.text()).trim().slice(0, 500);
+      throw new Error(
+        `Submission failed (${response.status})${errorDetails ? `: ${errorDetails}` : "."}`
+      );
     }
     communitySubmissionDialog.close();
     setHomeStatus(communityStatus, "Submission received. It will appear in the gallery after review.");
