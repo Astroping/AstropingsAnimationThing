@@ -11,7 +11,21 @@ create table if not exists public.community_projects (
 );
 
 alter table public.community_projects
+  add column if not exists id uuid default gen_random_uuid(),
+  add column if not exists title text,
+  add column if not exists author text,
+  add column if not exists description text,
+  add column if not exists is_published boolean not null default false,
+  add column if not exists created_at timestamptz not null default now(),
   add column if not exists project jsonb;
+
+update public.community_projects
+set description = ''
+where description is null;
+
+alter table public.community_projects
+  alter column description set default '',
+  alter column description set not null;
 
 do $$
 begin
@@ -40,7 +54,12 @@ create policy "Anyone can read published community projects"
   on public.community_projects
   for select
   to anon, authenticated
-  using (is_published = true and project is not null);
+  using (
+    is_published = true
+    and project is not null
+    and title is not null
+    and author is not null
+  );
 
 drop policy if exists "Anyone can submit community projects"
   on public.community_projects;
