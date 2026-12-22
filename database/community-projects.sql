@@ -3,10 +3,31 @@ create table if not exists public.community_projects (
   title text not null check (char_length(btrim(title)) between 1 and 80),
   author text not null check (char_length(btrim(author)) between 1 and 60),
   description text not null default '' check (char_length(description) <= 280),
-  project jsonb not null check (octet_length(project::text) <= 8000000),
+  project jsonb not null
+    constraint community_projects_project_check
+    check (octet_length(project::text) <= 8000000),
   is_published boolean not null default false,
   created_at timestamptz not null default now()
 );
+
+alter table public.community_projects
+  add column if not exists project jsonb;
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_constraint
+    where conrelid = 'public.community_projects'::regclass
+      and conname = 'community_projects_project_check'
+  ) then
+    alter table public.community_projects
+      add constraint community_projects_project_check
+      check (project is not null and octet_length(project::text) <= 8000000)
+      not valid;
+  end if;
+end;
+$$;
 
 alter table public.community_projects enable row level security;
 grant select, insert on public.community_projects to anon, authenticated;
@@ -19,7 +40,7 @@ create policy "Anyone can read published community projects"
   on public.community_projects
   for select
   to anon, authenticated
-  using (is_published = true);
+  using (is_published = true and project is not null);
 
 drop policy if exists "Anyone can submit community projects"
   on public.community_projects;
@@ -28,3 +49,5 @@ create policy "Anyone can submit community projects"
   for insert
   to anon, authenticated
   with check (is_published = false);
+
+notify pgrst, 'reload schema';
