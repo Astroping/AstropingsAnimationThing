@@ -43,6 +43,26 @@ const exportStatus = document.getElementById("exportStatus");
 const confirmExportBtn = document.getElementById("confirmExportBtn");
 const cancelExportBtn = document.getElementById("cancelExportBtn");
 
+const PROJECT_DATABASE = "astroping-animation-projects";
+const PROJECT_STORE = "projects";
+const COMMUNITY_INDEX_URL = "community-projects/index.json";
+const COMMUNITY_PROJECTS_BASE_URL = "community-projects/";
+const COMMUNITY_PROJECT_MAX_BYTES = 8 * 1024 * 1024;
+const communityDatabaseUrl = (window.COMMUNITY_DATABASE_URL || "").trim().replace(/\/+$/, "");
+const communityDatabaseAnonKey = (window.COMMUNITY_DATABASE_ANON_KEY || "").trim();
+
+const homeView = document.getElementById("homeView");
+const editorView = document.getElementById("editorView");
+const projectGrid = document.getElementById("projectGrid");
+const communityGrid = document.getElementById("communityGrid");
+const libraryStatus = document.getElementById("libraryStatus");
+const communityStatus = document.getElementById("communityStatus");
+const projectSaveStatus = document.getElementById("projectSaveStatus");
+const communitySubmissionDialog = document.getElementById("communitySubmissionDialog");
+const communitySubmissionForm = document.getElementById("communitySubmissionForm");
+const submissionStatus = document.getElementById("submissionStatus");
+const submitProjectBtn = document.getElementById("submitProjectBtn");
+
 // Layer bar inside timeline container (auto-created if not present in HTML)
 let layerTimelineBar = document.getElementById("layerTimelineBar");
 if (!layerTimelineBar && timelineStrip?.parentElement) {
@@ -57,7 +77,7 @@ let layers = [{ name: "Layer 1", visible: true }];
 let activeLayer = 0;
 
 // Each entry in `frames` is an array of ImageData objects (one per layer)
-let frames = [createFrameLayers()];
+let frames = [];
 let currentFrame = 0;
 let isDrawing = false;
 let tool = "pen";
@@ -73,6 +93,7 @@ let isPersistingProject = false;
 let saveRequestedDuringPersist = false;
 let suppressProjectAutosave = false;
 let projectPersistPromise = null;
+let projectDatabasePromise = null;
 
 const undoStack = [];
 const redoStack = [];
@@ -121,14 +142,22 @@ function createFrameLayers() {
 }
 
 function ensureFrameHasAllLayers(frameLayers) {
-  while (frameLayers.length < layers.length) {
-    frameLayers.push(blankImageData());
+  const safeFrame = Array.isArray(frameLayers) ? frameLayers : [];
+  while (safeFrame.length < layers.length) {
+    safeFrame.push(blankImageData());
   }
-  if (frameLayers.length > layers.length) {
-    frameLayers.length = layers.length;
+  if (safeFrame.length > layers.length) {
+    safeFrame.length = layers.length;
   }
-  return frameLayers;
+  for (let i = 0; i < safeFrame.length; i++) {
+    if (!safeFrame[i]) {
+      safeFrame[i] = blankImageData();
+    }
+  }
+  return safeFrame;
 }
+
+frames = [createFrameLayers()];
 
 function compositeFrame(targetCtx, frameLayers, { includeHidden = false } = {}) {
   const normalized = ensureFrameHasAllLayers(frameLayers);
@@ -147,7 +176,9 @@ function compositeFrame(targetCtx, frameLayers, { includeHidden = false } = {}) 
 }
 
 function renderActiveLayerWorkCanvas(frameIndex = currentFrame, layerIndex = activeLayer) {
-  const layerImg = frames[frameIndex]?.[layerIndex];
+  const normalized = ensureFrameHasAllLayers(frames[frameIndex]);
+  frames[frameIndex] = normalized;
+  const layerImg = normalized[layerIndex];
   layerWorkCtx.save();
   layerWorkCtx.globalCompositeOperation = "source-over";
   layerWorkCtx.clearRect(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
@@ -159,6 +190,7 @@ function renderActiveLayerWorkCanvas(frameIndex = currentFrame, layerIndex = act
 
 function compositeActiveCanvasWithWork(frameIndex = currentFrame) {
   const frameLayers = ensureFrameHasAllLayers(frames[frameIndex]);
+  frames[frameIndex] = frameLayers;
   ctx.save();
   ctx.globalCompositeOperation = "source-over";
   ctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
@@ -194,22 +226,22 @@ function applyColors(bg, text) {
 function setMode(selected) {
   currentMode = selected;
 
-  mode1Btn.classList.toggle("active", selected === "mode1");
-  mode2Btn.classList.toggle("active", selected === "mode2");
+  mode1Btn?.classList.toggle("active", selected === "mode1");
+  mode2Btn?.classList.toggle("active", selected === "mode2");
 
   if (selected === "mode1") {
-    themeBtn.hidden = false;
-    bgColorPicker.hidden = true;
-    textColorPicker.hidden = true;
+    if (themeBtn) themeBtn.hidden = false;
+    if (bgColorPicker) bgColorPicker.hidden = true;
+    if (textColorPicker) textColorPicker.hidden = true;
     document.body.classList.toggle("dark-mode", isDark);
     syncThemeIcon();
     applyColors(isDark ? "#18181b" : "#ffffff", isDark ? "#f4f4f5" : "#111111");
   } else {
-    themeBtn.hidden = true;
-    bgColorPicker.hidden = false;
-    textColorPicker.hidden = false;
+    if (themeBtn) themeBtn.hidden = true;
+    if (bgColorPicker) bgColorPicker.hidden = false;
+    if (textColorPicker) textColorPicker.hidden = false;
     document.body.classList.remove("dark-mode");
-    applyColors(bgColorPicker.value, textColorPicker.value);
+    applyColors(bgColorPicker?.value || "#ffffff", textColorPicker?.value || "#111111");
   }
 
   if (wavePeaks.length > 0) {
@@ -218,7 +250,7 @@ function setMode(selected) {
   }
 }
 
-themeBtn.addEventListener("click", () => {
+themeBtn?.addEventListener("click", () => {
   isDark = !isDark;
   if (isDark) {
     localStorage.setItem("theme", "dark-mode");
@@ -228,26 +260,26 @@ themeBtn.addEventListener("click", () => {
   setMode("mode1");
 });
 
-settingsBtn.addEventListener("click", () => {
-  settingsDiv.hidden = !settingsDiv.hidden;
+settingsBtn?.addEventListener("click", () => {
+  if (settingsDiv) settingsDiv.hidden = !settingsDiv.hidden;
 });
 
-closeSettingsBtn.addEventListener("click", () => {
-  settingsDiv.hidden = true;
+closeSettingsBtn?.addEventListener("click", () => {
+  if (settingsDiv) settingsDiv.hidden = true;
 });
 
-mode1Btn.addEventListener("click", () => setMode("mode1"));
-mode2Btn.addEventListener("click", () => setMode("mode2"));
+mode1Btn?.addEventListener("click", () => setMode("mode1"));
+mode2Btn?.addEventListener("click", () => setMode("mode2"));
 
-bgColorPicker.addEventListener("input", () => {
+bgColorPicker?.addEventListener("input", () => {
   if (currentMode === "mode2") {
-    applyColors(bgColorPicker.value, textColorPicker.value);
+    applyColors(bgColorPicker.value, textColorPicker?.value || "#111111");
   }
 });
 
-textColorPicker.addEventListener("input", () => {
+textColorPicker?.addEventListener("input", () => {
   if (currentMode === "mode2") {
-    applyColors(bgColorPicker.value, textColorPicker.value);
+    applyColors(bgColorPicker?.value || "#ffffff", textColorPicker.value);
   }
 });
 
@@ -261,12 +293,20 @@ function cloneFrames(sourceFrames) {
 }
 
 function cloneLayers(sourceLayers) {
-  return sourceLayers.map((layer) => ({ name: layer.name, visible: Boolean(layer.visible) }));
+  return (Array.isArray(sourceLayers) && sourceLayers.length > 0
+    ? sourceLayers
+    : [{ name: "Layer 1", visible: true }]
+  ).map((layer, idx) => ({
+    name: typeof layer?.name === "string" && layer.name.trim() ? layer.name : `Layer ${idx + 1}`,
+    visible: layer?.visible !== false
+  }));
 }
 
 function updateHistoryButtons() {
-  document.getElementById("undoBtn").disabled = playTimer !== null || undoStack.length === 0;
-  document.getElementById("redoBtn").disabled = playTimer !== null || redoStack.length === 0;
+  const undoBtn = document.getElementById("undoBtn");
+  const redoBtn = document.getElementById("redoBtn");
+  if (undoBtn) undoBtn.disabled = playTimer !== null || undoStack.length === 0;
+  if (redoBtn) redoBtn.disabled = playTimer !== null || redoStack.length === 0;
 }
 
 function recordHistory() {
@@ -306,11 +346,11 @@ function restoreHistory(source, destination) {
   scheduleProjectSave();
 }
 
-document.getElementById("undoBtn").addEventListener("click", () => {
+document.getElementById("undoBtn")?.addEventListener("click", () => {
   restoreHistory(undoStack, redoStack);
 });
 
-document.getElementById("redoBtn").addEventListener("click", () => {
+document.getElementById("redoBtn")?.addEventListener("click", () => {
   restoreHistory(redoStack, undoStack);
 });
 
@@ -349,7 +389,7 @@ function getCanvasCoords(e) {
 }
 
 drawCanvas.addEventListener("pointerdown", (e) => {
-  if (playTimer || tool === "select") return;
+  if (playTimer || tool === "select" || activeProjectIsCommunity) return;
   if (!layers[activeLayer]?.visible) return;
 
   recordHistory();
@@ -357,7 +397,7 @@ drawCanvas.addEventListener("pointerdown", (e) => {
   drawCanvas.setPointerCapture(e.pointerId);
 
   const pt = getCoords(e);
-  const size = Number(brushSizeInput.value);
+  const size = Number(brushSizeInput?.value) || 4;
   points = [{ ...pt, size }, { ...pt, size }];
 
   layerWorkCtx.lineCap = "round";
@@ -367,7 +407,7 @@ drawCanvas.addEventListener("pointerdown", (e) => {
     layerWorkCtx.globalCompositeOperation = "destination-out";
   } else {
     layerWorkCtx.globalCompositeOperation = "source-over";
-    layerWorkCtx.strokeStyle = document.getElementById("colorPicker").value;
+    layerWorkCtx.strokeStyle = document.getElementById("colorPicker")?.value || "#000000";
   }
 
   renderSmoothStroke();
@@ -384,7 +424,7 @@ drawCanvas.addEventListener("pointermove", (e) => {
     points.push({
       x: prev.x + (raw.x - prev.x) * smoothFactor,
       y: prev.y + (raw.y - prev.y) * smoothFactor,
-      size: Number(brushSizeInput.value)
+      size: Number(brushSizeInput?.value) || 4
     });
   }
 
@@ -396,6 +436,7 @@ drawCanvas.addEventListener("pointerup", () => {
   isDrawing = false;
   points = [];
   layerWorkCtx.globalCompositeOperation = "source-over";
+  frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
   frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(
     0,
     0,
@@ -438,6 +479,7 @@ function renderSmoothStroke() {
 
 // --- Selection Tool (operates on the active layer) ---
 function updateBoxUI() {
+  if (!selectionBox) return;
   const rect = drawCanvas.getBoundingClientRect();
   const scaleX = rect.width / drawCanvas.width;
   const scaleY = rect.height / drawCanvas.height;
@@ -457,6 +499,7 @@ function commitSelection() {
     layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y);
     layerWorkCtx.restore();
 
+    frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
     frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(
       0,
       0,
@@ -467,20 +510,22 @@ function commitSelection() {
     updateSingleThumbnail(currentFrame);
   }
   selState = "idle";
-  selectionBox.hidden = true;
-  selectionBox.classList.remove("ready-to-move");
+  if (selectionBox) {
+    selectionBox.hidden = true;
+    selectionBox.classList.remove("ready-to-move");
+  }
   baseImageData = null;
   selectionHistoryRecorded = false;
 }
 
-selectBtn.addEventListener("click", () => {
+selectBtn?.addEventListener("click", () => {
   commitSelection();
   setTool("select");
-  brushCursor.hidden = true;
+  if (brushCursor) brushCursor.hidden = true;
 });
 
 drawCanvas.addEventListener("pointerdown", (e) => {
-  if (tool !== "select" || playTimer) return;
+  if (tool !== "select" || playTimer || activeProjectIsCommunity) return;
   if (!layers[activeLayer]?.visible) return;
   const pos = getCanvasCoords(e);
 
@@ -501,7 +546,7 @@ drawCanvas.addEventListener("pointerdown", (e) => {
   dragStart = pos;
   selRect = { x: pos.x, y: pos.y, w: 0, h: 0 };
   updateBoxUI();
-  selectionBox.hidden = false;
+  if (selectionBox) selectionBox.hidden = false;
 });
 
 window.addEventListener("pointermove", (e) => {
@@ -557,9 +602,10 @@ window.addEventListener("pointerup", () => {
     compositeActiveCanvasWithWork(currentFrame);
 
     selState = "selected";
-    selectionBox.classList.add("ready-to-move");
+    selectionBox?.classList.add("ready-to-move");
   } else if (selState === "moving") {
     selState = "selected";
+    frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
     frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(
       0,
       0,
@@ -582,9 +628,10 @@ function addLayer(customName) {
   const layerName = customName || `Layer ${nextIndex}`;
   layers.push({ name: layerName, visible: true });
 
-  frames.forEach((frameLayers) => {
-    ensureFrameHasAllLayers(frameLayers);
-    frameLayers[layers.length - 1] = blankImageData();
+  frames.forEach((frameLayers, idx) => {
+    const normalized = ensureFrameHasAllLayers(frameLayers);
+    normalized[layers.length - 1] = blankImageData();
+    frames[idx] = normalized;
   });
 
   activeLayer = layers.length - 1;
@@ -654,21 +701,19 @@ function renderLayerBar() {
   layerTimelineBar.appendChild(addLayerChipBtn);
 }
 
-const externalAddLayerBtn = document.getElementById("addLayerBtn");
-if (externalAddLayerBtn) {
-  externalAddLayerBtn.addEventListener("click", () => addLayer());
-}
+document.getElementById("addLayerBtn")?.addEventListener("click", () => addLayer());
 
 function saveCurrentFrame() {
   if (!frames[currentFrame]) {
     frames[currentFrame] = createFrameLayers();
   }
-  ensureFrameHasAllLayers(frames[currentFrame]);
+  frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
   scheduleProjectSave();
 }
 
 function renderTimeline() {
   renderLayerBar();
+  if (!timelineStrip) return;
   timelineStrip.innerHTML = "";
 
   frames.forEach((frameLayers, index) => {
@@ -712,6 +757,7 @@ function renderTimeline() {
 }
 
 function updateSingleThumbnail(index) {
+  if (!timelineStrip) return;
   const card = timelineStrip.querySelector(`.frame-card[data-index="${index}"]`);
   if (!card) return;
   const thumb = card.querySelector("canvas");
@@ -726,6 +772,7 @@ function drawThumbImage(thumbCanvas, frameLayers) {
 }
 
 function scrollToActiveFrame() {
+  if (!timelineStrip) return;
   const activeCard = timelineStrip.querySelector(".frame-card.active");
   if (activeCard) {
     activeCard.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
@@ -733,8 +780,8 @@ function scrollToActiveFrame() {
 }
 
 function loadFrame(index, rebuildStrip = false) {
-  currentFrame = index;
-  ensureFrameHasAllLayers(frames[currentFrame]);
+  currentFrame = Math.min(Math.max(0, index), frames.length - 1);
+  frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
   renderActiveLayerWorkCanvas(currentFrame, activeLayer);
   compositeFrame(ctx, frames[currentFrame]);
 
@@ -743,14 +790,16 @@ function loadFrame(index, rebuildStrip = false) {
     compositeFrame(onionCtx, frames[currentFrame - 1]);
   }
 
-  document.getElementById("frameIndicator").textContent =
-    `Frame ${currentFrame + 1} / ${frames.length}`;
+  const frameIndicator = document.getElementById("frameIndicator");
+  if (frameIndicator) {
+    frameIndicator.textContent = `Frame ${currentFrame + 1} / ${frames.length}`;
+  }
 
   if (rebuildStrip) {
     renderTimeline();
   } else {
     renderLayerBar();
-    timelineStrip.querySelectorAll(".frame-card").forEach((card, i) => {
+    timelineStrip?.querySelectorAll(".frame-card").forEach((card, i) => {
       card.classList.toggle("active", i === currentFrame);
     });
     scrollToActiveFrame();
@@ -760,13 +809,13 @@ function loadFrame(index, rebuildStrip = false) {
 // --- 3. Timeline & Tool Actions ---
 function setTool(selected) {
   tool = selected;
-  document.getElementById("penBtn").classList.toggle("active", tool === "pen");
-  document.getElementById("eraserBtn").classList.toggle("active", tool === "eraser");
-  selectBtn.classList.toggle("active", tool === "select");
+  document.getElementById("penBtn")?.classList.toggle("active", tool === "pen");
+  document.getElementById("eraserBtn")?.classList.toggle("active", tool === "eraser");
+  selectBtn?.classList.toggle("active", tool === "select");
 }
 
 function addBlankFrame() {
-  if (playTimer) return;
+  if (playTimer || activeProjectIsCommunity) return;
   commitSelection();
   saveCurrentFrame();
   recordHistory();
@@ -775,104 +824,133 @@ function addBlankFrame() {
   scheduleProjectSave();
 }
 
-document.getElementById("penBtn").onclick = () => {
-  commitSelection();
-  setTool("pen");
-};
+const penBtn = document.getElementById("penBtn");
+if (penBtn) {
+  penBtn.onclick = () => {
+    commitSelection();
+    setTool("pen");
+  };
+}
 
-document.getElementById("eraserBtn").onclick = () => {
-  commitSelection();
-  setTool("eraser");
-};
+const eraserBtn = document.getElementById("eraserBtn");
+if (eraserBtn) {
+  eraserBtn.onclick = () => {
+    commitSelection();
+    setTool("eraser");
+  };
+}
 
-document.getElementById("onionBtn").onclick = (e) => {
-  onionEnabled = !onionEnabled;
-  e.target.textContent = `Onion Skin: ${onionEnabled ? "ON" : "OFF"}`;
-  e.target.classList.toggle("active", onionEnabled);
-  loadFrame(currentFrame);
-};
+const onionBtn = document.getElementById("onionBtn");
+if (onionBtn) {
+  onionBtn.onclick = (e) => {
+    onionEnabled = !onionEnabled;
+    e.target.textContent = `Onion Skin: ${onionEnabled ? "ON" : "OFF"}`;
+    e.target.classList.toggle("active", onionEnabled);
+    loadFrame(currentFrame);
+  };
+}
 
-document.getElementById("clearBtn").onclick = () => {
-  if (playTimer) return;
-  commitSelection();
-  saveCurrentFrame();
-  recordHistory();
-  frames[currentFrame][activeLayer] = blankImageData();
-  renderActiveLayerWorkCanvas(currentFrame, activeLayer);
-  compositeFrame(ctx, frames[currentFrame]);
-  saveCurrentFrame();
-  updateSingleThumbnail(currentFrame);
-};
-
-document.getElementById("prevBtn").onclick = () => {
-  if (currentFrame > 0) {
+const clearBtn = document.getElementById("clearBtn");
+if (clearBtn) {
+  clearBtn.onclick = () => {
+    if (playTimer || activeProjectIsCommunity) return;
     commitSelection();
     saveCurrentFrame();
-    loadFrame(currentFrame - 1);
-  }
-};
+    recordHistory();
+    frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
+    frames[currentFrame][activeLayer] = blankImageData();
+    renderActiveLayerWorkCanvas(currentFrame, activeLayer);
+    compositeFrame(ctx, frames[currentFrame]);
+    saveCurrentFrame();
+    updateSingleThumbnail(currentFrame);
+  };
+}
 
-document.getElementById("nextBtn").onclick = () => {
-  if (currentFrame < frames.length - 1) {
+const prevBtn = document.getElementById("prevBtn");
+if (prevBtn) {
+  prevBtn.onclick = () => {
+    if (currentFrame > 0) {
+      commitSelection();
+      saveCurrentFrame();
+      loadFrame(currentFrame - 1);
+    }
+  };
+}
+
+const nextBtn = document.getElementById("nextBtn");
+if (nextBtn) {
+  nextBtn.onclick = () => {
+    if (currentFrame < frames.length - 1) {
+      commitSelection();
+      saveCurrentFrame();
+      loadFrame(currentFrame + 1);
+    }
+  };
+}
+
+const dupFrameBtn = document.getElementById("dupFrameBtn");
+if (dupFrameBtn) {
+  dupFrameBtn.onclick = () => {
+    if (playTimer || activeProjectIsCommunity) return;
     commitSelection();
     saveCurrentFrame();
-    loadFrame(currentFrame + 1);
-  }
-};
+    recordHistory();
+    const copy = ensureFrameHasAllLayers(frames[currentFrame]).map((imgData) => cloneImageData(imgData));
+    frames.splice(currentFrame + 1, 0, copy);
+    loadFrame(currentFrame + 1, true);
+    scheduleProjectSave();
+  };
+}
 
-document.getElementById("dupFrameBtn").onclick = () => {
-  if (playTimer) return;
-  commitSelection();
-  saveCurrentFrame();
-  recordHistory();
-  const copy = ensureFrameHasAllLayers(frames[currentFrame]).map((imgData) => cloneImageData(imgData));
-  frames.splice(currentFrame + 1, 0, copy);
-  loadFrame(currentFrame + 1, true);
-  scheduleProjectSave();
-};
-
-document.getElementById("delFrameBtn").onclick = () => {
-  if (playTimer || frames.length === 1) return;
-  commitSelection();
-  saveCurrentFrame();
-  recordHistory();
-  frames.splice(currentFrame, 1);
-  loadFrame(Math.max(0, currentFrame - 1), true);
-  scheduleProjectSave();
-};
+const delFrameBtn = document.getElementById("delFrameBtn");
+if (delFrameBtn) {
+  delFrameBtn.onclick = () => {
+    if (playTimer || frames.length === 1 || activeProjectIsCommunity) return;
+    commitSelection();
+    saveCurrentFrame();
+    recordHistory();
+    frames.splice(currentFrame, 1);
+    loadFrame(Math.max(0, currentFrame - 1), true);
+    scheduleProjectSave();
+  };
+}
 
 // --- 4. Playback Loop ---
-document.getElementById("playBtn").onclick = (e) => {
-  if (playTimer) {
-    clearInterval(playTimer);
-    playTimer = null;
-    bgAudio?.pause();
-    e.target.textContent = "Play";
-    loadFrame(currentFrame);
-    updateHistoryButtons();
-  } else {
-    commitSelection();
-    saveCurrentFrame();
-    onionCtx.clearRect(0, 0, onionCanvas.width, onionCanvas.height);
-    e.target.textContent = "Stop";
-    if (bgAudio?.src) {
-      if (bgAudio.ended) bgAudio.currentTime = 0;
-      bgAudio.play().catch(() => {});
+const playBtn = document.getElementById("playBtn");
+if (playBtn) {
+  playBtn.onclick = (e) => {
+    if (playTimer) {
+      clearInterval(playTimer);
+      playTimer = null;
+      bgAudio?.pause();
+      e.target.textContent = "Play";
+      loadFrame(currentFrame);
+      updateHistoryButtons();
+    } else {
+      commitSelection();
+      saveCurrentFrame();
+      onionCtx.clearRect(0, 0, onionCanvas.width, onionCanvas.height);
+      e.target.textContent = "Stop";
+      if (bgAudio?.src) {
+        if (bgAudio.ended) bgAudio.currentTime = 0;
+        bgAudio.play().catch(() => {});
+      }
+      const fps = Math.max(1, Number(document.getElementById("fpsInput")?.value) || 12);
+      playTimer = setInterval(() => {
+        loadFrame((currentFrame + 1) % frames.length);
+      }, 1000 / fps);
+      updateHistoryButtons();
     }
-    const fps = Math.max(1, Number(document.getElementById("fpsInput").value) || 12);
-    playTimer = setInterval(() => {
-      loadFrame((currentFrame + 1) % frames.length);
-    }, 1000 / fps);
-    updateHistoryButtons();
-  }
-};
+  };
+}
 
 renderTimeline();
 updateHistoryButtons();
 
 // --- 5. Brush Cursor Ring ---
 function updateBrushCursor(e) {
-  if (playTimer || tool === "select") {
+  if (!brushCursor || !brushSizeInput) return;
+  if (playTimer || tool === "select" || activeProjectIsCommunity) {
     brushCursor.hidden = true;
     return;
   }
@@ -898,14 +976,15 @@ function updateBrushCursor(e) {
 drawCanvas.addEventListener("pointerenter", updateBrushCursor);
 drawCanvas.addEventListener("pointermove", updateBrushCursor);
 drawCanvas.addEventListener("pointerleave", () => {
-  brushCursor.hidden = true;
+  if (brushCursor) brushCursor.hidden = true;
 });
 
-brushSizeInput.addEventListener("input", () => {
+brushSizeInput?.addEventListener("input", () => {
   updateBrushCursor();
 });
 
 drawCanvas.addEventListener("wheel", (e) => {
+  if (!brushSizeInput) return;
   e.preventDefault();
   const step = e.deltaY < 0 ? 1 : -1;
   brushSizeInput.value = Math.min(30, Math.max(1, Number(brushSizeInput.value) + step));
@@ -958,7 +1037,7 @@ async function getFFmpeg() {
         URL.revokeObjectURL(classWorkerURL);
       }
       ffmpeg.on("progress", ({ progress }) => {
-        if (isExporting && Number.isFinite(progress)) {
+        if (isExporting && Number.isFinite(progress) && exportStatus) {
           exportStatus.textContent = `Encoding... ${Math.round(Math.min(1, progress) * 100)}%`;
         }
       });
@@ -1019,7 +1098,7 @@ async function encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps) {
 
   try {
     for (let index = 0; index < frames.length; index++) {
-      exportStatus.textContent = `Preparing frames ${index + 1}/${frames.length}...`;
+      if (exportStatus) exportStatus.textContent = `Preparing frames ${index + 1}/${frames.length}...`;
       renderExportFrame(exportCtx, frames[index], exportCanvas.width, exportCanvas.height);
 
       const framePath = `frame-${jobId}-${String(index).padStart(6, "0")}.png`;
@@ -1051,7 +1130,7 @@ async function encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps) {
     }
 
     filesToClean.push(outputPath);
-    exportStatus.textContent = "Encoding animation...";
+    if (exportStatus) exportStatus.textContent = "Encoding animation...";
     const exitCode = await ffmpeg.exec(args);
     if (exitCode !== 0) throw new Error(`Encoder exited with code ${exitCode}.`);
 
@@ -1090,7 +1169,7 @@ async function encodeAnimationFallback(format, dimensions, fps) {
 
   const mimeType = pickSupportedRecorderMime(format.extension);
   if (typeof exportCanvas.captureStream === "function" && mimeType !== null) {
-    exportStatus.textContent = "Recording animation in browser...";
+    if (exportStatus) exportStatus.textContent = "Recording animation in browser...";
     const stream = exportCanvas.captureStream(fps);
     const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
     const chunks = [];
@@ -1114,7 +1193,7 @@ async function encodeAnimationFallback(format, dimensions, fps) {
           setTimeout(() => recorder.stop(), Math.max(50, frameIntervalMs));
           return;
         }
-        exportStatus.textContent = `Rendering frame ${idx + 1}/${frames.length}...`;
+        if (exportStatus) exportStatus.textContent = `Rendering frame ${idx + 1}/${frames.length}...`;
         renderExportFrame(exportCtx, frames[idx], exportCanvas.width, exportCanvas.height);
         idx++;
         setTimeout(drawNext, frameIntervalMs);
@@ -1127,7 +1206,7 @@ async function encodeAnimationFallback(format, dimensions, fps) {
     return { blob, extension: outExt, mimeType: blob.type || "video/webm" };
   }
 
-  exportStatus.textContent = "Video encoder unavailable; exporting frame 1 as PNG...";
+  if (exportStatus) exportStatus.textContent = "Video encoder unavailable; exporting frame 1 as PNG...";
   renderExportFrame(exportCtx, frames[0], exportCanvas.width, exportCanvas.height);
   const pngBlob = await new Promise((resolve, reject) => {
     exportCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not export PNG."))), "image/png");
@@ -1137,7 +1216,7 @@ async function encodeAnimationFallback(format, dimensions, fps) {
 
 async function encodeAnimation(format, dimensions, fps) {
   try {
-    exportStatus.textContent = "Loading encoder (about 35 MB on the first export)...";
+    if (exportStatus) exportStatus.textContent = "Loading encoder (about 35 MB on the first export)...";
     const ffmpeg = await getFFmpeg();
     return await encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps);
   } catch (ffmpegError) {
@@ -1146,40 +1225,46 @@ async function encodeAnimation(format, dimensions, fps) {
   }
 }
 
-exportBtn.addEventListener("click", () => {
-  if (playTimer || isExporting) return;
+exportBtn?.addEventListener("click", () => {
+  if (playTimer || isExporting || !exportDialog) return;
   commitSelection();
   saveCurrentFrame();
-  exportStatus.textContent = "";
-  delete exportStatus.dataset.error;
+  if (exportStatus) {
+    exportStatus.textContent = "";
+    delete exportStatus.dataset.error;
+  }
   exportDialog.showModal();
 });
 
-cancelExportBtn.addEventListener("click", () => {
-  if (!isExporting) exportDialog.close();
+cancelExportBtn?.addEventListener("click", () => {
+  if (!isExporting && exportDialog) exportDialog.close();
 });
 
-exportDialog.addEventListener("cancel", (event) => {
+exportDialog?.addEventListener("cancel", (event) => {
   if (isExporting) event.preventDefault();
 });
 
-confirmExportBtn.addEventListener("click", async () => {
-  if (isExporting || frames.length === 0) return;
+confirmExportBtn?.addEventListener("click", async () => {
+  if (isExporting || frames.length === 0 || !exportFormatInput || !exportResolutionInput) return;
 
   const format = exportFormats[exportFormatInput.value];
   if (!format) {
-    exportStatus.textContent = "Choose a supported file type.";
-    exportStatus.dataset.error = "true";
+    if (exportStatus) {
+      exportStatus.textContent = "Choose a supported file type.";
+      exportStatus.dataset.error = "true";
+    }
     return;
   }
 
   isExporting = true;
   confirmExportBtn.disabled = true;
-  cancelExportBtn.disabled = true;
+  if (cancelExportBtn) cancelExportBtn.disabled = true;
   exportFormatInput.disabled = true;
   exportResolutionInput.disabled = true;
-  exportStatus.textContent = "Choose where to save the animation...";
-  delete exportStatus.dataset.error;
+  if (exportStatus) {
+    exportStatus.textContent = "Choose where to save the animation...";
+    delete exportStatus.dataset.error;
+  }
 
   try {
     let fileHandle = null;
@@ -1194,7 +1279,7 @@ confirmExportBtn.addEventListener("click", async () => {
         });
       } catch (error) {
         if (error.name === "AbortError") {
-          exportStatus.textContent = "Export cancelled.";
+          if (exportStatus) exportStatus.textContent = "Export cancelled.";
           return;
         }
         throw error;
@@ -1202,7 +1287,7 @@ confirmExportBtn.addEventListener("click", async () => {
     }
 
     const dimensions = getExportDimensions(exportResolutionInput.value);
-    const fps = Math.min(60, Math.max(1, Number(document.getElementById("fpsInput").value) || 12));
+    const fps = Math.min(60, Math.max(1, Number(document.getElementById("fpsInput")?.value) || 12));
     const exported = await encodeAnimation(format, dimensions, fps);
 
     if (fileHandle) {
@@ -1218,19 +1303,23 @@ confirmExportBtn.addEventListener("click", async () => {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
-    exportStatus.textContent =
-      `Saved ${exported.extension.toUpperCase()} at ${dimensions.width} x ${dimensions.height}.`;
+    if (exportStatus) {
+      exportStatus.textContent =
+        `Saved ${exported.extension.toUpperCase()} at ${dimensions.width} x ${dimensions.height}.`;
+    }
   } catch (error) {
     console.error("Animation export error:", error);
     const message = error instanceof Error
       ? error.message
       : (typeof error === "string" ? error : (error && error.message) || JSON.stringify(error) || "Unknown error");
-    exportStatus.textContent = `Export failed: ${message}`;
-    exportStatus.dataset.error = "true";
+    if (exportStatus) {
+      exportStatus.textContent = `Export failed: ${message}`;
+      exportStatus.dataset.error = "true";
+    }
   } finally {
     isExporting = false;
     confirmExportBtn.disabled = false;
-    cancelExportBtn.disabled = false;
+    if (cancelExportBtn) cancelExportBtn.disabled = false;
     exportFormatInput.disabled = false;
     exportResolutionInput.disabled = false;
   }
@@ -1276,7 +1365,7 @@ async function createProjectFile() {
     version: 1,
     width: drawCanvas.width,
     height: drawCanvas.height,
-    fps: Number(document.getElementById("fpsInput").value) || 12,
+    fps: Number(document.getElementById("fpsInput")?.value) || 12,
     layers: cloneLayers(layers),
     layerFrames: serializedLayers,
     frames: projectFrames,
@@ -1284,7 +1373,7 @@ async function createProjectFile() {
   })], { type: "application/json" });
 }
 
-exportProjectBtn.addEventListener("click", async () => {
+exportProjectBtn?.addEventListener("click", async () => {
   if (playTimer) return;
 
   commitSelection();
@@ -1326,7 +1415,7 @@ exportProjectBtn.addEventListener("click", async () => {
 });
 
 function decodeProjectAudio(audio) {
-  if (audio === null) return null;
+  if (audio === null || audio === undefined) return null;
   if (!audio || typeof audio.name !== "string" || !audio.name ||
       typeof audio.data !== "string" ||
       !/^data:(?:audio\/[a-zA-Z0-9.+-]+|application\/octet-stream);base64,[A-Za-z0-9+/]*={0,2}$/.test(audio.data)) {
@@ -1376,13 +1465,7 @@ async function parseProjectFile(file) {
   }
 
   const audioFile = decodeProjectAudio(project.audio);
-
-  const parsedLayers = Array.isArray(project.layers) && project.layers.length > 0
-    ? project.layers.map((l, idx) => ({
-        name: typeof l?.name === "string" && l.name.trim() ? l.name.trim() : `Layer ${idx + 1}`,
-        visible: l?.visible !== false
-      }))
-    : [{ name: "Layer 1", visible: true }];
+  const parsedLayers = cloneLayers(project.layers);
 
   let loadedFrames;
   if (Array.isArray(project.layerFrames) && project.layerFrames.length === project.frames.length) {
@@ -1409,11 +1492,11 @@ async function parseProjectFile(file) {
   return { fps: project.fps, layers: parsedLayers, frames: loadedFrames, audioFile };
 }
 
-importProjectBtn.addEventListener("click", () => {
-  if (!playTimer) projectInput.click();
+importProjectBtn?.addEventListener("click", () => {
+  if (!playTimer && projectInput) projectInput.click();
 });
 
-projectInput.addEventListener("change", async () => {
+projectInput?.addEventListener("change", async () => {
   const file = projectInput.files[0];
   projectInput.value = "";
   if (!file) return;
@@ -1427,7 +1510,8 @@ projectInput.addEventListener("change", async () => {
     frames = project.frames;
     currentFrame = 0;
     clearHistory();
-    document.getElementById("fpsInput").value = project.fps;
+    const fpsInput = document.getElementById("fpsInput");
+    if (fpsInput) fpsInput.value = project.fps;
     loadFrame(0, true);
 
     if (project.audioFile) {
@@ -1441,13 +1525,14 @@ projectInput.addEventListener("change", async () => {
   }
 });
 
-audioUploadBtn.addEventListener("click", () => audioInput.click());
+audioUploadBtn?.addEventListener("click", () => audioInput?.click());
 
 bgAudio.addEventListener("ended", () => {
   if (!playTimer) return;
   clearInterval(playTimer);
   playTimer = null;
-  document.getElementById("playBtn").textContent = "Play";
+  const playBtnEl = document.getElementById("playBtn");
+  if (playBtnEl) playBtnEl.textContent = "Play";
   drawWaveform(1);
   updateHistoryButtons();
 });
@@ -1459,7 +1544,7 @@ async function loadAudioFile(file) {
   bgAudio.currentTime = 0;
   bgAudio.src = bgAudioUrl;
   bgAudioFileName = file.name;
-  audioFileName.textContent = file.name;
+  if (audioFileName) audioFileName.textContent = file.name;
   decodedAudioBuffer = null;
   wavePeaks = [];
   drawWaveform(0);
@@ -1479,7 +1564,7 @@ async function loadAudioFile(file) {
   } catch (error) {
     wavePeaks = [];
     drawWaveform(0);
-    audioFileName.textContent = `${file.name} (could not decode)`;
+    if (audioFileName) audioFileName.textContent = `${file.name} (could not decode)`;
   }
   scheduleProjectSave();
 }
@@ -1493,12 +1578,12 @@ function clearAudioFile() {
   bgAudioFileName = null;
   decodedAudioBuffer = null;
   wavePeaks = [];
-  audioFileName.textContent = "No audio";
+  if (audioFileName) audioFileName.textContent = "No audio";
   drawWaveform(0);
   scheduleProjectSave();
 }
 
-audioInput.addEventListener("change", async (e) => {
+audioInput?.addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (file) await loadAudioFile(file);
 });
@@ -1576,26 +1661,6 @@ if ("ResizeObserver" in window) {
 }
 
 // --- 8. Local Library & Community Gallery ---
-const PROJECT_DATABASE = "astroping-animation-projects";
-const PROJECT_STORE = "projects";
-const COMMUNITY_INDEX_URL = "community-projects/index.json";
-const COMMUNITY_PROJECTS_BASE_URL = "community-projects/";
-const COMMUNITY_PROJECT_MAX_BYTES = 8 * 1024 * 1024;
-const communityDatabaseUrl = (window.COMMUNITY_DATABASE_URL || "").trim().replace(/\/+$/, "");
-const communityDatabaseAnonKey = (window.COMMUNITY_DATABASE_ANON_KEY || "").trim();
-const homeView = document.getElementById("homeView");
-const editorView = document.getElementById("editorView");
-const projectGrid = document.getElementById("projectGrid");
-const communityGrid = document.getElementById("communityGrid");
-const libraryStatus = document.getElementById("libraryStatus");
-const communityStatus = document.getElementById("communityStatus");
-const projectSaveStatus = document.getElementById("projectSaveStatus");
-const communitySubmissionDialog = document.getElementById("communitySubmissionDialog");
-const communitySubmissionForm = document.getElementById("communitySubmissionForm");
-const submissionStatus = document.getElementById("submissionStatus");
-const submitProjectBtn = document.getElementById("submitProjectBtn");
-let projectDatabasePromise = null;
-
 function isCommunityDatabaseConfigured() {
   if (!communityDatabaseUrl || !communityDatabaseAnonKey) return false;
   try {
@@ -1628,7 +1693,9 @@ function openProjectDatabase() {
   projectDatabasePromise = new Promise((resolve, reject) => {
     const request = indexedDB.open(PROJECT_DATABASE, 1);
     request.onupgradeneeded = () => {
-      request.result.createObjectStore(PROJECT_STORE, { keyPath: "id" });
+      if (!request.result.objectStoreNames.contains(PROJECT_STORE)) {
+        request.result.createObjectStore(PROJECT_STORE, { keyPath: "id" });
+      }
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error("Could not open project storage."));
@@ -1691,6 +1758,7 @@ function createProjectId() {
 }
 
 function setHomeStatus(element, message, isError = false) {
+  if (!element) return;
   element.textContent = message;
   element.dataset.error = String(isError);
 }
@@ -1735,11 +1803,13 @@ async function refreshLocalProjects() {
   try {
     const projects = (await getStoredProjects())
       .sort((left, right) => right.updatedAt - left.updatedAt);
-    projectGrid.replaceChildren(...projects.map((project) => createProjectCard(project, {
+    projectGrid?.replaceChildren(...projects.map((project) => createProjectCard(project, {
       onOpen: () => openStoredProject(project.id)
     })));
-    document.getElementById("projectCount").textContent =
-      `${projects.length} ${projects.length === 1 ? "project" : "projects"}`;
+    const projectCount = document.getElementById("projectCount");
+    if (projectCount) {
+      projectCount.textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}`;
+    }
     setHomeStatus(libraryStatus, projects.length
       ? ""
       : "No projects yet. Create a new project or import an .astroproj file.");
@@ -1776,21 +1846,26 @@ async function removeStoredProject(project) {
 }
 
 function updateProjectTitle() {
-  document.getElementById("activeProjectTitle").textContent = activeProjectName;
+  const activeTitle = document.getElementById("activeProjectTitle");
+  if (activeTitle) activeTitle.textContent = activeProjectName;
   document.title = `${activeProjectName} - Astroping's Animation Thing`;
 }
 
 function showProjectEditor() {
-  homeView.hidden = true;
-  editorView.hidden = false;
-  editorView.classList.toggle("community-view", activeProjectIsCommunity);
-  document.getElementById("renameActiveProjectBtn").hidden = activeProjectIsCommunity;
-  document.getElementById("drawCanvas").style.pointerEvents =
-    activeProjectIsCommunity ? "none" : "";
+  if (homeView) homeView.hidden = true;
+  if (editorView) {
+    editorView.hidden = false;
+    editorView.classList.toggle("community-view", activeProjectIsCommunity);
+  }
+  const renameBtn = document.getElementById("renameActiveProjectBtn");
+  if (renameBtn) renameBtn.hidden = activeProjectIsCommunity;
+  drawCanvas.style.pointerEvents = activeProjectIsCommunity ? "none" : "";
   drawCanvas.style.cursor = activeProjectIsCommunity ? "default" : "crosshair";
-  projectSaveStatus.textContent = activeProjectIsCommunity
-    ? "Community project · View only"
-    : "Saved in this browser";
+  if (projectSaveStatus) {
+    projectSaveStatus.textContent = activeProjectIsCommunity
+      ? "Community project · View only"
+      : "Saved in this browser";
+  }
   updateProjectTitle();
 }
 
@@ -1799,7 +1874,8 @@ function stopPlaybackForNavigation() {
   clearInterval(playTimer);
   playTimer = null;
   bgAudio.pause();
-  document.getElementById("playBtn").textContent = "Play";
+  const playBtnEl = document.getElementById("playBtn");
+  if (playBtnEl) playBtnEl.textContent = "Play";
   updateHistoryButtons();
 }
 
@@ -1809,12 +1885,13 @@ async function loadProjectIntoEditor(project, id, name, isCommunityCopy = false)
   activeProjectId = id;
   activeProjectName = name;
   activeProjectIsCommunity = isCommunityCopy;
-  layers = cloneLayers(project.layers || [{ name: "Layer 1", visible: true }]);
+  layers = cloneLayers(project.layers);
   activeLayer = 0;
   frames = project.frames;
   currentFrame = 0;
   clearHistory();
-  document.getElementById("fpsInput").value = project.fps;
+  const fpsInput = document.getElementById("fpsInput");
+  if (fpsInput) fpsInput.value = project.fps;
   loadFrame(0, true);
 
   if (project.audioFile) {
@@ -1823,9 +1900,11 @@ async function loadProjectIntoEditor(project, id, name, isCommunityCopy = false)
     clearAudioFile();
   }
 
-  projectSaveStatus.textContent = isCommunityCopy
-    ? "Community project · View only"
-    : "Saved in this browser";
+  if (projectSaveStatus) {
+    projectSaveStatus.textContent = isCommunityCopy
+      ? "Community project · View only"
+      : "Saved in this browser";
+  }
   showProjectEditor();
 }
 
@@ -1858,7 +1937,7 @@ async function persistActiveProject() {
     do {
       saveRequestedDuringPersist = false;
       isPersistingProject = true;
-      projectSaveStatus.textContent = "Saving...";
+      if (projectSaveStatus) projectSaveStatus.textContent = "Saving...";
       const projectId = activeProjectId;
       const projectName = activeProjectName;
       try {
@@ -1877,11 +1956,11 @@ async function persistActiveProject() {
           data,
           updatedAt: Date.now()
         });
-        if (activeProjectId === projectId) {
+        if (activeProjectId === projectId && projectSaveStatus) {
           projectSaveStatus.textContent = "Saved in this browser";
         }
       } catch (error) {
-        if (activeProjectId === projectId) {
+        if (activeProjectId === projectId && projectSaveStatus) {
           projectSaveStatus.textContent = `Save failed: ${error.message}`;
         }
         throw error;
@@ -1925,12 +2004,19 @@ async function startNewProject(name = "Untitled project") {
     frames = [createFrameLayers()];
     currentFrame = 0;
     clearHistory();
-    document.getElementById("fpsInput").value = "12";
+    const fpsInput = document.getElementById("fpsInput");
+    if (fpsInput) fpsInput.value = "12";
     clearAudioFile();
     loadFrame(0, true);
     showProjectEditor();
-    await persistActiveProject();
-    await refreshLocalProjects();
+    try {
+      await persistActiveProject();
+      await refreshLocalProjects();
+    } catch (storageError) {
+      if (projectSaveStatus) {
+        projectSaveStatus.textContent = `Local save issue: ${storageError.message}`;
+      }
+    }
   } catch (error) {
     setHomeStatus(libraryStatus, `Could not create project: ${error.message}`, true);
   }
@@ -1942,24 +2028,30 @@ async function returnToProjects() {
     if (!activeProjectIsCommunity) {
       await persistActiveProject();
     }
-    activeProjectId = null;
-    activeProjectIsCommunity = false;
-    editorView.classList.remove("community-view");
-    homeView.hidden = false;
-    editorView.hidden = true;
-    document.title = "Astroping's Animation Thing";
-    await refreshLocalProjects();
   } catch (error) {
-    setHomeStatus(libraryStatus, `Could not save project before leaving: ${error.message}`, true);
+    console.error("Could not save project before leaving.", error);
   }
+  activeProjectId = null;
+  activeProjectIsCommunity = false;
+  editorView?.classList.remove("community-view");
+  if (homeView) homeView.hidden = false;
+  if (editorView) editorView.hidden = true;
+  document.title = "Astroping's Animation Thing";
+  await refreshLocalProjects();
 }
 
 async function importProjectToLibrary(file, name = file.name.replace(/\.astroproj$/i, "")) {
   const project = await parseProjectFile(file);
   const id = createProjectId();
   await loadProjectIntoEditor(project, id, name || "Imported project");
-  await persistActiveProject();
-  await refreshLocalProjects();
+  try {
+    await persistActiveProject();
+    await refreshLocalProjects();
+  } catch (storageError) {
+    if (projectSaveStatus) {
+      projectSaveStatus.textContent = `Local save issue: ${storageError.message}`;
+    }
+  }
 }
 
 async function loadCommunityProjects() {
@@ -2012,7 +2104,7 @@ async function loadCommunityProjects() {
       }));
     }
 
-    communityGrid.replaceChildren(...projects.map((project) => createProjectCard(project, {
+    communityGrid?.replaceChildren(...projects.map((project) => createProjectCard(project, {
       isCommunity: true,
       onOpen: () => openCommunityProject(project)
     })));
@@ -2046,25 +2138,31 @@ async function openCommunityProject(project) {
 }
 
 function setSubmissionStatus(message, isError = false) {
+  if (!submissionStatus) return;
   submissionStatus.textContent = message;
   submissionStatus.dataset.error = String(isError);
 }
 
-document.getElementById("openSubmissionDialogBtn").disabled = !isCommunityDatabaseConfigured();
-document.getElementById("openSubmissionDialogBtn").addEventListener("click", () => {
-  communitySubmissionForm.reset();
-  setSubmissionStatus("");
-  communitySubmissionDialog.showModal();
+const openSubmissionBtn = document.getElementById("openSubmissionDialogBtn");
+if (openSubmissionBtn) {
+  openSubmissionBtn.disabled = !isCommunityDatabaseConfigured();
+  openSubmissionBtn.addEventListener("click", () => {
+    communitySubmissionForm?.reset();
+    setSubmissionStatus("");
+    communitySubmissionDialog?.showModal();
+  });
+}
+
+document.getElementById("cancelSubmissionBtn")?.addEventListener("click", () => {
+  communitySubmissionDialog?.close();
 });
-document.getElementById("cancelSubmissionBtn").addEventListener("click", () => {
-  communitySubmissionDialog.close();
-});
-communitySubmissionForm.addEventListener("submit", async (event) => {
+
+communitySubmissionForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const [file] = document.getElementById("submissionFileInput").files;
-  const title = document.getElementById("submissionTitleInput").value.trim();
-  const author = document.getElementById("submissionAuthorInput").value.trim();
-  const description = document.getElementById("submissionDescriptionInput").value.trim();
+  const file = document.getElementById("submissionFileInput")?.files?.[0];
+  const title = document.getElementById("submissionTitleInput")?.value.trim() || "";
+  const author = document.getElementById("submissionAuthorInput")?.value.trim() || "";
+  const description = document.getElementById("submissionDescriptionInput")?.value.trim() || "";
 
   if (!isCommunityDatabaseConfigured()) {
     setSubmissionStatus("Website submissions are not configured yet.", true);
@@ -2079,7 +2177,7 @@ communitySubmissionForm.addEventListener("submit", async (event) => {
     return;
   }
 
-  submitProjectBtn.disabled = true;
+  if (submitProjectBtn) submitProjectBtn.disabled = true;
   setSubmissionStatus("Validating and submitting your project...");
   try {
     await parseProjectFile(file);
@@ -2095,23 +2193,23 @@ communitySubmissionForm.addEventListener("submit", async (event) => {
         `Submission failed (${response.status})${errorDetails ? `: ${errorDetails}` : "."}`
       );
     }
-    communitySubmissionDialog.close();
+    communitySubmissionDialog?.close();
     setHomeStatus(communityStatus, "Submission received. It will appear in the gallery after review.");
   } catch (error) {
     setSubmissionStatus(`Could not submit project: ${error.message}`, true);
   } finally {
-    submitProjectBtn.disabled = false;
+    if (submitProjectBtn) submitProjectBtn.disabled = false;
   }
 });
 
-document.getElementById("newProjectBtn").addEventListener("click", () => startNewProject());
-document.getElementById("backToProjectsBtn").addEventListener("click", returnToProjects);
-document.getElementById("renameActiveProjectBtn").addEventListener("click", async () => {
+document.getElementById("newProjectBtn")?.addEventListener("click", () => startNewProject());
+document.getElementById("backToProjectsBtn")?.addEventListener("click", returnToProjects);
+document.getElementById("renameActiveProjectBtn")?.addEventListener("click", async () => {
   const name = window.prompt("Rename project", activeProjectName);
   if (name === null) return;
   const trimmedName = name.trim();
   if (!trimmedName) {
-    projectSaveStatus.textContent = "Project names cannot be empty.";
+    if (projectSaveStatus) projectSaveStatus.textContent = "Project names cannot be empty.";
     return;
   }
   activeProjectName = trimmedName;
@@ -2124,11 +2222,12 @@ document.getElementById("renameActiveProjectBtn").addEventListener("click", asyn
   }
 });
 
-document.getElementById("importProjectHomeBtn").addEventListener("click", () => {
-  document.getElementById("homeProjectInput").click();
+document.getElementById("importProjectHomeBtn")?.addEventListener("click", () => {
+  document.getElementById("homeProjectInput")?.click();
 });
-document.getElementById("homeProjectInput").addEventListener("change", async (event) => {
-  const [file] = event.target.files;
+
+document.getElementById("homeProjectInput")?.addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
   event.target.value = "";
   if (!file) return;
   try {
@@ -2137,7 +2236,8 @@ document.getElementById("homeProjectInput").addEventListener("change", async (ev
     setHomeStatus(libraryStatus, `Could not import project: ${error.message}`, true);
   }
 });
-document.getElementById("fpsInput").addEventListener("change", scheduleProjectSave);
+
+document.getElementById("fpsInput")?.addEventListener("change", scheduleProjectSave);
 
 refreshLocalProjects();
 loadCommunityProjects();
