@@ -4,7 +4,7 @@ const onionCanvas = document.getElementById("onionCanvas");
 const onionCtx = onionCanvas.getContext("2d");
 const timelineStrip = document.getElementById("timelineStrip");
 
-// Offscreen helper canvas used to scale full-size ImageData down to thumbnails
+// Offscreen helper canvas used to scale full-size ImageData down to thumbnails & composites
 const helperCanvas = document.createElement("canvas");
 helperCanvas.width = drawCanvas.width;
 helperCanvas.height = drawCanvas.height;
@@ -43,8 +43,21 @@ const exportStatus = document.getElementById("exportStatus");
 const confirmExportBtn = document.getElementById("confirmExportBtn");
 const cancelExportBtn = document.getElementById("cancelExportBtn");
 
+// Layer bar inside timeline container (auto-created if not present in HTML)
+let layerTimelineBar = document.getElementById("layerTimelineBar");
+if (!layerTimelineBar && timelineStrip?.parentElement) {
+  layerTimelineBar = document.createElement("div");
+  layerTimelineBar.id = "layerTimelineBar";
+  layerTimelineBar.className = "layer-timeline-bar";
+  timelineStrip.parentElement.insertBefore(layerTimelineBar, timelineStrip);
+}
+
 // App State
-let frames = [ctx.createImageData(drawCanvas.width, drawCanvas.height)];
+let layers = [{ name: "Layer 1", visible: true }];
+let activeLayer = 0;
+
+// Each entry in `frames` is an array of ImageData objects (one per layer)
+let frames = [createFrameLayers()];
 let currentFrame = 0;
 let isDrawing = false;
 let tool = "pen";
@@ -65,9 +78,6 @@ const undoStack = [];
 const redoStack = [];
 const maxHistoryEntries = 30;
 
-let layers = [{ name: "Layer 1", visible: true }];
-let activeLayer = 0;
-
 // Offscreen canvas for editing only the active layer cleanly
 const layerWorkCanvas = document.createElement("canvas");
 layerWorkCanvas.width = drawCanvas.width;
@@ -83,7 +93,7 @@ const floatCtx = floatCanvas.getContext("2d");
 let selState = "idle"; // "idle" | "selecting" | "selected" | "moving"
 let selRect = { x: 0, y: 0, w: 0, h: 0 };
 let dragStart = { x: 0, y: 0 };
-let baseImageData = null; // Stores canvas state behind the floating selection
+let baseImageData = null; // Stores active layer state behind the floating selection
 let selectionHistoryRecorded = false;
 
 let currentMode = "mode1";
@@ -98,16 +108,35 @@ let bgAudioFileName = null;
 ctx.lineCap = "round";
 ctx.lineJoin = "round";
 
+function blankImageData() {
+  return ctx.createImageData(drawCanvas.width, drawCanvas.height);
+}
+
+function cloneImageData(imgData) {
+  return new ImageData(new Uint8ClampedArray(imgData.data), imgData.width, imgData.height);
+}
+
 function createFrameLayers() {
-  return layers.map(() => ctx.createImageData(drawCanvas.width, drawCanvas.height));
+  return layers.map(() => blankImageData());
+}
+
+function ensureFrameHasAllLayers(frameLayers) {
+  while (frameLayers.length < layers.length) {
+    frameLayers.push(blankImageData());
+  }
+  if (frameLayers.length > layers.length) {
+    frameLayers.length = layers.length;
+  }
+  return frameLayers;
 }
 
 function compositeFrame(targetCtx, frameLayers, { includeHidden = false } = {}) {
+  const normalized = ensureFrameHasAllLayers(frameLayers);
   targetCtx.save();
   targetCtx.globalCompositeOperation = "source-over";
   targetCtx.clearRect(0, 0, targetCtx.canvas.width, targetCtx.canvas.height);
 
-  frameLayers.forEach((imgData, idx) => {
+  normalized.forEach((imgData, idx) => {
     if (!imgData) return;
     if (!includeHidden && layers[idx] && !layers[idx].visible) return;
     helperCtx.putImageData(imgData, 0, 0);
@@ -115,6 +144,36 @@ function compositeFrame(targetCtx, frameLayers, { includeHidden = false } = {}) 
   });
 
   targetCtx.restore();
+}
+
+function renderActiveLayerWorkCanvas(frameIndex = currentFrame, layerIndex = activeLayer) {
+  const layerImg = frames[frameIndex]?.[layerIndex];
+  layerWorkCtx.save();
+  layerWorkCtx.globalCompositeOperation = "source-over";
+  layerWorkCtx.clearRect(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
+  if (layerImg) {
+    layerWorkCtx.putImageData(layerImg, 0, 0);
+  }
+  layerWorkCtx.restore();
+}
+
+function compositeActiveCanvasWithWork(frameIndex = currentFrame) {
+  const frameLayers = ensureFrameHasAllLayers(frames[frameIndex]);
+  ctx.save();
+  ctx.globalCompositeOperation = "source-over";
+  ctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+
+  frameLayers.forEach((imgData, idx) => {
+    if (layers[idx] && !layers[idx].visible) return;
+    if (idx === activeLayer) {
+      ctx.drawImage(layerWorkCanvas, 0, 0);
+    } else if (imgData) {
+      helperCtx.putImageData(imgData, 0, 0);
+      ctx.drawImage(helperCanvas, 0, 0);
+    }
+  });
+
+  ctx.restore();
 }
 
 // --- Theme & Appearance ---
@@ -196,9 +255,13 @@ setMode("mode1");
 
 // --- History (Undo / Redo) ---
 function cloneFrames(sourceFrames) {
-  return sourceFrames.map(
-    (imgData) => new ImageData(new Uint8ClampedArray(imgData.data), imgData.width, imgData.height)
+  return sourceFrames.map((frameLayers) =>
+    ensureFrameHasAllLayers(frameLayers).map((imgData) => cloneImageData(imgData))
   );
+}
+
+function cloneLayers(sourceLayers) {
+  return sourceLayers.map((layer) => ({ name: layer.name, visible: Boolean(layer.visible) }));
 }
 
 function updateHistoryButtons() {
@@ -207,7 +270,12 @@ function updateHistoryButtons() {
 }
 
 function recordHistory() {
-  undoStack.push({ frames: cloneFrames(frames), currentFrame });
+  undoStack.push({
+    frames: cloneFrames(frames),
+    layers: cloneLayers(layers),
+    activeLayer,
+    currentFrame
+  });
   if (undoStack.length > maxHistoryEntries) undoStack.shift();
   redoStack.length = 0;
   updateHistoryButtons();
@@ -222,12 +290,20 @@ function clearHistory() {
 function restoreHistory(source, destination) {
   if (playTimer || source.length === 0) return;
   commitSelection();
-  destination.push({ frames: cloneFrames(frames), currentFrame });
+  destination.push({
+    frames: cloneFrames(frames),
+    layers: cloneLayers(layers),
+    activeLayer,
+    currentFrame
+  });
   const state = source.pop();
+  layers = cloneLayers(state.layers);
+  activeLayer = Math.min(Math.max(0, state.activeLayer), layers.length - 1);
   frames = cloneFrames(state.frames);
   currentFrame = Math.min(state.currentFrame, frames.length - 1);
   loadFrame(currentFrame, true);
   updateHistoryButtons();
+  scheduleProjectSave();
 }
 
 document.getElementById("undoBtn").addEventListener("click", () => {
@@ -274,6 +350,7 @@ function getCanvasCoords(e) {
 
 drawCanvas.addEventListener("pointerdown", (e) => {
   if (playTimer || tool === "select") return;
+  if (!layers[activeLayer]?.visible) return;
 
   recordHistory();
   isDrawing = true;
@@ -283,14 +360,14 @@ drawCanvas.addEventListener("pointerdown", (e) => {
   const size = Number(brushSizeInput.value);
   points = [{ ...pt, size }, { ...pt, size }];
 
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
+  layerWorkCtx.lineCap = "round";
+  layerWorkCtx.lineJoin = "round";
 
   if (tool === "eraser") {
-    ctx.globalCompositeOperation = "destination-out";
+    layerWorkCtx.globalCompositeOperation = "destination-out";
   } else {
-    ctx.globalCompositeOperation = "source-over";
-    ctx.strokeStyle = document.getElementById("colorPicker").value;
+    layerWorkCtx.globalCompositeOperation = "source-over";
+    layerWorkCtx.strokeStyle = document.getElementById("colorPicker").value;
   }
 
   renderSmoothStroke();
@@ -318,44 +395,48 @@ drawCanvas.addEventListener("pointerup", () => {
   if (!isDrawing) return;
   isDrawing = false;
   points = [];
-  ctx.globalCompositeOperation = "source-over";
+  layerWorkCtx.globalCompositeOperation = "source-over";
+  frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(
+    0,
+    0,
+    layerWorkCanvas.width,
+    layerWorkCanvas.height
+  );
   saveCurrentFrame();
   updateSingleThumbnail(currentFrame);
 });
 
 function renderSmoothStroke() {
-  ctx.save();
-  ctx.globalCompositeOperation = "source-over";
-  ctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
-  ctx.putImageData(frames[currentFrame], 0, 0);
-  ctx.restore();
+  renderActiveLayerWorkCanvas(currentFrame, activeLayer);
 
-  if (points.length < 2) return;
+  if (points.length >= 2) {
+    let segmentStart = points[0];
 
-  let segmentStart = points[0];
+    for (let i = 1; i < points.length - 1; i++) {
+      const midpoint = {
+        x: (points[i].x + points[i + 1].x) / 2,
+        y: (points[i].y + points[i + 1].y) / 2
+      };
+      layerWorkCtx.beginPath();
+      layerWorkCtx.moveTo(segmentStart.x, segmentStart.y);
+      layerWorkCtx.quadraticCurveTo(points[i].x, points[i].y, midpoint.x, midpoint.y);
+      layerWorkCtx.lineWidth = points[i].size;
+      layerWorkCtx.stroke();
+      segmentStart = midpoint;
+    }
 
-  for (let i = 1; i < points.length - 1; i++) {
-    const midpoint = {
-      x: (points[i].x + points[i + 1].x) / 2,
-      y: (points[i].y + points[i + 1].y) / 2
-    };
-    ctx.beginPath();
-    ctx.moveTo(segmentStart.x, segmentStart.y);
-    ctx.quadraticCurveTo(points[i].x, points[i].y, midpoint.x, midpoint.y);
-    ctx.lineWidth = points[i].size;
-    ctx.stroke();
-    segmentStart = midpoint;
+    const last = points[points.length - 1];
+    layerWorkCtx.beginPath();
+    layerWorkCtx.moveTo(segmentStart.x, segmentStart.y);
+    layerWorkCtx.lineTo(last.x, last.y);
+    layerWorkCtx.lineWidth = last.size;
+    layerWorkCtx.stroke();
   }
 
-  const last = points[points.length - 1];
-  ctx.beginPath();
-  ctx.moveTo(segmentStart.x, segmentStart.y);
-  ctx.lineTo(last.x, last.y);
-  ctx.lineWidth = last.size;
-  ctx.stroke();
+  compositeActiveCanvasWithWork(currentFrame);
 }
 
-// --- Selection Tool ---
+// --- Selection Tool (operates on the active layer) ---
 function updateBoxUI() {
   const rect = drawCanvas.getBoundingClientRect();
   const scaleX = rect.width / drawCanvas.width;
@@ -368,11 +449,20 @@ function updateBoxUI() {
 
 function commitSelection() {
   if (selState === "selected" || selState === "moving") {
-    ctx.save();
-    ctx.globalCompositeOperation = "source-over";
-    ctx.putImageData(baseImageData, 0, 0);
-    ctx.drawImage(floatCanvas, selRect.x, selRect.y);
-    ctx.restore();
+    layerWorkCtx.save();
+    layerWorkCtx.globalCompositeOperation = "source-over";
+    if (baseImageData) {
+      layerWorkCtx.putImageData(baseImageData, 0, 0);
+    }
+    layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y);
+    layerWorkCtx.restore();
+
+    frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(
+      0,
+      0,
+      layerWorkCanvas.width,
+      layerWorkCanvas.height
+    );
     saveCurrentFrame();
     updateSingleThumbnail(currentFrame);
   }
@@ -391,6 +481,7 @@ selectBtn.addEventListener("click", () => {
 
 drawCanvas.addEventListener("pointerdown", (e) => {
   if (tool !== "select" || playTimer) return;
+  if (!layers[activeLayer]?.visible) return;
   const pos = getCanvasCoords(e);
 
   if (
@@ -432,11 +523,15 @@ window.addEventListener("pointermove", (e) => {
     selRect.y = pos.y - dragStart.y;
     updateBoxUI();
 
-    ctx.save();
-    ctx.globalCompositeOperation = "source-over";
-    ctx.putImageData(baseImageData, 0, 0);
-    ctx.drawImage(floatCanvas, selRect.x, selRect.y);
-    ctx.restore();
+    layerWorkCtx.save();
+    layerWorkCtx.globalCompositeOperation = "source-over";
+    if (baseImageData) {
+      layerWorkCtx.putImageData(baseImageData, 0, 0);
+    }
+    layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y);
+    layerWorkCtx.restore();
+
+    compositeActiveCanvasWithWork(currentFrame);
   }
 });
 
@@ -449,35 +544,134 @@ window.addEventListener("pointerup", () => {
       return;
     }
 
+    renderActiveLayerWorkCanvas(currentFrame, activeLayer);
     floatCanvas.width = selRect.w;
     floatCanvas.height = selRect.h;
-    const pickedPixels = ctx.getImageData(selRect.x, selRect.y, selRect.w, selRect.h);
+    const pickedPixels = layerWorkCtx.getImageData(selRect.x, selRect.y, selRect.w, selRect.h);
     floatCtx.putImageData(pickedPixels, 0, 0);
 
-    ctx.clearRect(selRect.x, selRect.y, selRect.w, selRect.h);
-    baseImageData = ctx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+    layerWorkCtx.clearRect(selRect.x, selRect.y, selRect.w, selRect.h);
+    baseImageData = layerWorkCtx.getImageData(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
 
-    ctx.drawImage(floatCanvas, selRect.x, selRect.y);
+    layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y);
+    compositeActiveCanvasWithWork(currentFrame);
 
     selState = "selected";
     selectionBox.classList.add("ready-to-move");
   } else if (selState === "moving") {
     selState = "selected";
+    frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(
+      0,
+      0,
+      layerWorkCanvas.width,
+      layerWorkCanvas.height
+    );
     saveCurrentFrame();
     updateSingleThumbnail(currentFrame);
   }
 });
 
-// --- 2. Frame Storage, Onion Skin & Visible Timeline ---
+// --- 2. Layers, Frame Storage, Onion Skin & Visible Timeline ---
+function addLayer(customName) {
+  if (playTimer || activeProjectIsCommunity) return;
+  commitSelection();
+  saveCurrentFrame();
+  recordHistory();
+
+  const nextIndex = layers.length + 1;
+  const layerName = customName || `Layer ${nextIndex}`;
+  layers.push({ name: layerName, visible: true });
+
+  frames.forEach((frameLayers) => {
+    ensureFrameHasAllLayers(frameLayers);
+    frameLayers[layers.length - 1] = blankImageData();
+  });
+
+  activeLayer = layers.length - 1;
+  loadFrame(currentFrame, true);
+  scheduleProjectSave();
+}
+
+function selectLayer(index) {
+  if (playTimer || index < 0 || index >= layers.length) return;
+  commitSelection();
+  saveCurrentFrame();
+  activeLayer = index;
+  renderActiveLayerWorkCanvas(currentFrame, activeLayer);
+  renderLayerBar();
+}
+
+function toggleLayerVisibility(index) {
+  if (playTimer || index < 0 || index >= layers.length) return;
+  commitSelection();
+  saveCurrentFrame();
+  recordHistory();
+  layers[index].visible = !layers[index].visible;
+  loadFrame(currentFrame, true);
+  scheduleProjectSave();
+}
+
+function renderLayerBar() {
+  if (!layerTimelineBar) return;
+  layerTimelineBar.innerHTML = "";
+
+  const heading = document.createElement("span");
+  heading.className = "layer-bar-label";
+  heading.textContent = `Layers (${layers.length})`;
+  layerTimelineBar.appendChild(heading);
+
+  layers.forEach((layer, idx) => {
+    const item = document.createElement("div");
+    item.className = "timeline-layer-chip" + (idx === activeLayer ? " active" : "");
+
+    const selectBtnChip = document.createElement("button");
+    selectBtnChip.type = "button";
+    selectBtnChip.className = "timeline-layer-select";
+    selectBtnChip.textContent = layer.name;
+    selectBtnChip.title = `Edit ${layer.name}`;
+    selectBtnChip.onclick = () => selectLayer(idx);
+
+    const visBtn = document.createElement("button");
+    visBtn.type = "button";
+    visBtn.className = "timeline-layer-vis";
+    visBtn.textContent = layer.visible ? "👁" : "🚫";
+    visBtn.title = layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`;
+    visBtn.onclick = (e) => {
+      e.stopPropagation();
+      toggleLayerVisibility(idx);
+    };
+
+    item.append(selectBtnChip, visBtn);
+    layerTimelineBar.appendChild(item);
+  });
+
+  const addLayerChipBtn = document.createElement("button");
+  addLayerChipBtn.type = "button";
+  addLayerChipBtn.className = "timeline-add-layer-btn";
+  addLayerChipBtn.textContent = "+ Add Layer";
+  addLayerChipBtn.disabled = Boolean(playTimer) || activeProjectIsCommunity;
+  addLayerChipBtn.onclick = () => addLayer();
+  layerTimelineBar.appendChild(addLayerChipBtn);
+}
+
+const externalAddLayerBtn = document.getElementById("addLayerBtn");
+if (externalAddLayerBtn) {
+  externalAddLayerBtn.addEventListener("click", () => addLayer());
+}
+
 function saveCurrentFrame() {
-  frames[currentFrame] = ctx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+  if (!frames[currentFrame]) {
+    frames[currentFrame] = createFrameLayers();
+  }
+  ensureFrameHasAllLayers(frames[currentFrame]);
   scheduleProjectSave();
 }
 
 function renderTimeline() {
+  renderLayerBar();
   timelineStrip.innerHTML = "";
 
-  frames.forEach((frameData, index) => {
+  frames.forEach((frameLayers, index) => {
     const card = document.createElement("div");
     card.className = "frame-card" + (index === currentFrame ? " active" : "");
     card.dataset.index = index;
@@ -485,14 +679,18 @@ function renderTimeline() {
     const thumb = document.createElement("canvas");
     thumb.width = 104;
     thumb.height = 62;
-    drawThumbImage(thumb, frameData);
+    drawThumbImage(thumb, frameLayers);
 
     const badge = document.createElement("span");
     badge.className = "frame-number";
     badge.textContent = index + 1;
 
-    card.appendChild(thumb);
-    card.appendChild(badge);
+    const layerTag = document.createElement("span");
+    layerTag.className = "frame-layer-count";
+    layerTag.textContent = `${layers.length}L`;
+    layerTag.title = `${layers.length} ${layers.length === 1 ? "layer" : "layers"}`;
+
+    card.append(thumb, badge, layerTag);
     card.onclick = () => {
       if (playTimer) return;
       commitSelection();
@@ -520,9 +718,9 @@ function updateSingleThumbnail(index) {
   drawThumbImage(thumb, frames[index]);
 }
 
-function drawThumbImage(thumbCanvas, imageData) {
+function drawThumbImage(thumbCanvas, frameLayers) {
   const tCtx = thumbCanvas.getContext("2d");
-  helperCtx.putImageData(imageData, 0, 0);
+  compositeFrame(helperCtx, frameLayers);
   tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
   tCtx.drawImage(helperCanvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
 }
@@ -536,12 +734,13 @@ function scrollToActiveFrame() {
 
 function loadFrame(index, rebuildStrip = false) {
   currentFrame = index;
-  ctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
-  ctx.putImageData(frames[currentFrame], 0, 0);
+  ensureFrameHasAllLayers(frames[currentFrame]);
+  renderActiveLayerWorkCanvas(currentFrame, activeLayer);
+  compositeFrame(ctx, frames[currentFrame]);
 
   onionCtx.clearRect(0, 0, onionCanvas.width, onionCanvas.height);
   if (onionEnabled && currentFrame > 0 && !playTimer) {
-    onionCtx.putImageData(frames[currentFrame - 1], 0, 0);
+    compositeFrame(onionCtx, frames[currentFrame - 1]);
   }
 
   document.getElementById("frameIndicator").textContent =
@@ -550,6 +749,7 @@ function loadFrame(index, rebuildStrip = false) {
   if (rebuildStrip) {
     renderTimeline();
   } else {
+    renderLayerBar();
     timelineStrip.querySelectorAll(".frame-card").forEach((card, i) => {
       card.classList.toggle("active", i === currentFrame);
     });
@@ -570,8 +770,7 @@ function addBlankFrame() {
   commitSelection();
   saveCurrentFrame();
   recordHistory();
-  const blank = ctx.createImageData(drawCanvas.width, drawCanvas.height);
-  frames.splice(currentFrame + 1, 0, blank);
+  frames.splice(currentFrame + 1, 0, createFrameLayers());
   loadFrame(currentFrame + 1, true);
   scheduleProjectSave();
 }
@@ -598,7 +797,9 @@ document.getElementById("clearBtn").onclick = () => {
   commitSelection();
   saveCurrentFrame();
   recordHistory();
-  ctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+  frames[currentFrame][activeLayer] = blankImageData();
+  renderActiveLayerWorkCanvas(currentFrame, activeLayer);
+  compositeFrame(ctx, frames[currentFrame]);
   saveCurrentFrame();
   updateSingleThumbnail(currentFrame);
 };
@@ -624,11 +825,7 @@ document.getElementById("dupFrameBtn").onclick = () => {
   commitSelection();
   saveCurrentFrame();
   recordHistory();
-  const copy = new ImageData(
-    new Uint8ClampedArray(frames[currentFrame].data),
-    drawCanvas.width,
-    drawCanvas.height
-  );
+  const copy = ensureFrameHasAllLayers(frames[currentFrame]).map((imgData) => cloneImageData(imgData));
   frames.splice(currentFrame + 1, 0, copy);
   loadFrame(currentFrame + 1, true);
   scheduleProjectSave();
@@ -803,6 +1000,13 @@ function getExportDimensions(resolution) {
   };
 }
 
+function renderExportFrame(targetCtx, frameLayers, width, height) {
+  targetCtx.fillStyle = "#ffffff";
+  targetCtx.fillRect(0, 0, width, height);
+  compositeFrame(helperCtx, frameLayers);
+  targetCtx.drawImage(helperCanvas, 0, 0, width, height);
+}
+
 async function encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps) {
   const jobId = Date.now().toString(36);
   const filesToClean = [];
@@ -816,10 +1020,7 @@ async function encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps) {
   try {
     for (let index = 0; index < frames.length; index++) {
       exportStatus.textContent = `Preparing frames ${index + 1}/${frames.length}...`;
-      exportCtx.fillStyle = "#ffffff";
-      exportCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
-      helperCtx.putImageData(frames[index], 0, 0);
-      exportCtx.drawImage(helperCanvas, 0, 0, exportCanvas.width, exportCanvas.height);
+      renderExportFrame(exportCtx, frames[index], exportCanvas.width, exportCanvas.height);
 
       const framePath = `frame-${jobId}-${String(index).padStart(6, "0")}.png`;
       await ffmpeg.writeFile(framePath, await canvasToPngBytes(exportCanvas));
@@ -914,10 +1115,7 @@ async function encodeAnimationFallback(format, dimensions, fps) {
           return;
         }
         exportStatus.textContent = `Rendering frame ${idx + 1}/${frames.length}...`;
-        exportCtx.fillStyle = "#ffffff";
-        exportCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
-        helperCtx.putImageData(frames[idx], 0, 0);
-        exportCtx.drawImage(helperCanvas, 0, 0, exportCanvas.width, exportCanvas.height);
+        renderExportFrame(exportCtx, frames[idx], exportCanvas.width, exportCanvas.height);
         idx++;
         setTimeout(drawNext, frameIntervalMs);
       };
@@ -930,10 +1128,7 @@ async function encodeAnimationFallback(format, dimensions, fps) {
   }
 
   exportStatus.textContent = "Video encoder unavailable; exporting frame 1 as PNG...";
-  exportCtx.fillStyle = "#ffffff";
-  exportCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
-  helperCtx.putImageData(frames[0], 0, 0);
-  exportCtx.drawImage(helperCanvas, 0, 0, exportCanvas.width, exportCanvas.height);
+  renderExportFrame(exportCtx, frames[0], exportCanvas.width, exportCanvas.height);
   const pngBlob = await new Promise((resolve, reject) => {
     exportCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not export PNG."))), "image/png");
   });
@@ -1056,8 +1251,16 @@ function imageDataToDataUrl(imageData) {
   return helperCanvas.toDataURL("image/png");
 }
 
+function frameLayersToDataUrl(frameLayers) {
+  compositeFrame(helperCtx, frameLayers);
+  return helperCanvas.toDataURL("image/png");
+}
+
 async function createProjectFile() {
-  const projectFrames = frames.map(imageDataToDataUrl);
+  const projectFrames = frames.map((frameLayers) => frameLayersToDataUrl(frameLayers));
+  const serializedLayers = frames.map((frameLayers) =>
+    ensureFrameHasAllLayers(frameLayers).map((imgData) => imageDataToDataUrl(imgData))
+  );
   const audio = bgAudio.src
     ? {
         name: bgAudioFileName,
@@ -1074,6 +1277,8 @@ async function createProjectFile() {
     width: drawCanvas.width,
     height: drawCanvas.height,
     fps: Number(document.getElementById("fpsInput").value) || 12,
+    layers: cloneLayers(layers),
+    layerFrames: serializedLayers,
     frames: projectFrames,
     audio
   })], { type: "application/json" });
@@ -1171,8 +1376,37 @@ async function parseProjectFile(file) {
   }
 
   const audioFile = decodeProjectAudio(project.audio);
-  const loadedFrames = await Promise.all(project.frames.map(decodeProjectFrame));
-  return { fps: project.fps, frames: loadedFrames, audioFile };
+
+  const parsedLayers = Array.isArray(project.layers) && project.layers.length > 0
+    ? project.layers.map((l, idx) => ({
+        name: typeof l?.name === "string" && l.name.trim() ? l.name.trim() : `Layer ${idx + 1}`,
+        visible: l?.visible !== false
+      }))
+    : [{ name: "Layer 1", visible: true }];
+
+  let loadedFrames;
+  if (Array.isArray(project.layerFrames) && project.layerFrames.length === project.frames.length) {
+    loadedFrames = await Promise.all(
+      project.layerFrames.map(async (layerUrls) => {
+        const imgs = await Promise.all(
+          (Array.isArray(layerUrls) ? layerUrls : []).map(decodeProjectFrame)
+        );
+        while (imgs.length < parsedLayers.length) {
+          imgs.push(blankImageData());
+        }
+        return imgs.slice(0, parsedLayers.length);
+      })
+    );
+  } else {
+    const flatFrames = await Promise.all(project.frames.map(decodeProjectFrame));
+    loadedFrames = flatFrames.map((imgData) => {
+      const frameLayers = parsedLayers.map(() => blankImageData());
+      frameLayers[0] = imgData;
+      return frameLayers;
+    });
+  }
+
+  return { fps: project.fps, layers: parsedLayers, frames: loadedFrames, audioFile };
 }
 
 importProjectBtn.addEventListener("click", () => {
@@ -1188,6 +1422,8 @@ projectInput.addEventListener("change", async () => {
     const project = await parseProjectFile(file);
     commitSelection();
     saveCurrentFrame();
+    layers = cloneLayers(project.layers);
+    activeLayer = 0;
     frames = project.frames;
     currentFrame = 0;
     clearHistory();
@@ -1573,6 +1809,8 @@ async function loadProjectIntoEditor(project, id, name, isCommunityCopy = false)
   activeProjectId = id;
   activeProjectName = name;
   activeProjectIsCommunity = isCommunityCopy;
+  layers = cloneLayers(project.layers || [{ name: "Layer 1", visible: true }]);
+  activeLayer = 0;
   frames = project.frames;
   currentFrame = 0;
   clearHistory();
@@ -1682,7 +1920,9 @@ async function startNewProject(name = "Untitled project") {
     activeProjectId = createProjectId();
     activeProjectName = name;
     activeProjectIsCommunity = false;
-    frames = [ctx.createImageData(drawCanvas.width, drawCanvas.height)];
+    layers = [{ name: "Layer 1", visible: true }];
+    activeLayer = 0;
+    frames = [createFrameLayers()];
     currentFrame = 0;
     clearHistory();
     document.getElementById("fpsInput").value = "12";
