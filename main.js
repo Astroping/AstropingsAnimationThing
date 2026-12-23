@@ -3,59 +3,6 @@ const ctx = drawCanvas.getContext("2d", { willReadFrequently: true });
 const onionCanvas = document.getElementById("onionCanvas");
 const onionCtx = onionCanvas.getContext("2d");
 const timelineStrip = document.getElementById("timelineStrip");
-const lassoBtn = document.getElementById("lassoBtn");
-const lassoCanvas = document.getElementById("lassoCanvas");
-const lassoCtx = lassoCanvas ? lassoCanvas.getContext("2d") : null;
-
-let lassoPoints = [];
-
-function clearLassoOverlay() {
-  lassoPoints = [];
-  if (lassoCtx && lassoCanvas) {
-    lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
-  }
-}
-
-function drawLassoPath() {
-  if (!lassoCtx || !lassoCanvas) return;
-  lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
-  if (lassoPoints.length < 2) return;
-
-  lassoCtx.save();
-  lassoCtx.beginPath();
-  lassoCtx.moveTo(lassoPoints[0].x, lassoPoints[0].y);
-  for (let i = 1; i < lassoPoints.length; i++) {
-    lassoCtx.lineTo(lassoPoints[i].x, lassoPoints[i].y);
-  }
-  lassoCtx.closePath();
-  lassoCtx.lineWidth = 2;
-  lassoCtx.setLineDash([6, 4]);
-  lassoCtx.strokeStyle = "#2563eb";
-  lassoCtx.stroke();
-  lassoCtx.fillStyle = "rgba(37, 99, 235, 0.12)";
-  lassoCtx.fill();
-  lassoCtx.restore();
-}
-
-function traceLassoPolygon(targetCtx, offsetX = 0, offsetY = 0) {
-  targetCtx.beginPath();
-  targetCtx.moveTo(lassoPoints[0].x - offsetX, lassoPoints[0].y - offsetY);
-  for (let i = 1; i < lassoPoints.length; i++) {
-    targetCtx.lineTo(lassoPoints[i].x - offsetX, lassoPoints[i].y - offsetY);
-  }
-  targetCtx.closePath();
-}
-
-if (lassoBtn) {
-  lassoBtn.addEventListener("click", () => {
-    commitSelection();
-    clearLassoOverlay();
-    setTool("lasso");
-    document.querySelectorAll(".toolbar button").forEach((b) => b.classList.remove("active"));
-    lassoBtn.classList.add("active");
-    document.getElementById("brushCursor").hidden = true;
-  });
-}
 
 // Offscreen helper canvas used to scale full-size ImageData down to thumbnails
 const helperCanvas = document.createElement("canvas");
@@ -157,7 +104,7 @@ ctx.lineJoin = "round";
 // --- 1. Drawing Logic (Mouse, Touch & Stylus) ---
 drawCanvas.addEventListener("pointerdown", (e) => {
   if (playTimer) return;
-  if (tool === "select" || tool === "lasso") return;
+  if (tool === "select") return;
 
   recordHistory();
   isDrawing = true;
@@ -182,7 +129,7 @@ drawCanvas.addEventListener("pointerdown", (e) => {
 
 drawCanvas.addEventListener("pointermove", (e) => {
   if (!isDrawing) return;
-  if (tool === "select" || tool === "lasso") return;
+  if (tool === "select") return;
 
   // Use coalesced events if available for higher-precision stylus/mouse tracking
   const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
@@ -359,7 +306,6 @@ function setTool(selected) {
   document.getElementById("penBtn").classList.toggle("active", tool === "pen");
   document.getElementById("eraserBtn").classList.toggle("active", tool === "eraser");
   document.getElementById("selectBtn").classList.toggle("active", tool === "select");
-  document.getElementById("lassoBtn")?.classList.toggle("active", tool === "lasso");
 }
 
 document.getElementById("onionBtn").onclick = (e) => {
@@ -443,7 +389,7 @@ const brushCursor = document.getElementById("brushCursor");
 const brushSizeInput = document.getElementById("brushSize");
 
 function updateBrushCursor(e) {
-  if (playTimer || tool === "select" || tool === "lasso") {
+  if (playTimer) {
     brushCursor.hidden = true;
     return;
   }
@@ -493,9 +439,9 @@ const exportStatus = document.getElementById("exportStatus");
 const confirmExportBtn = document.getElementById("confirmExportBtn");
 const cancelExportBtn = document.getElementById("cancelExportBtn");
 
-const FFMPEG_VERSION = "0.13.0";
-const FFMPEG_UTIL_VERSION = "0.13.0";
-const FFMPEG_CORE_VERSION = "0.13.0";
+const FFMPEG_VERSION = "0.12.10";
+const FFMPEG_UTIL_VERSION = "0.12.2";
+const FFMPEG_CORE_VERSION = "0.12.10";
 const FFMPEG_CDN = "https://cdn.jsdelivr.net/npm";
 
 const exportFormats = {
@@ -580,7 +526,7 @@ function getExportDimensions(resolution) {
   };
 }
 
-async function encodeAnimation(ffmpeg, format, dimensions, fps) {
+async function encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps) {
   const jobId = Date.now().toString(36);
   const filesToClean = [];
   const exportCanvas = document.createElement("canvas");
@@ -633,7 +579,7 @@ async function encodeAnimation(ffmpeg, format, dimensions, fps) {
 
     const output = await ffmpeg.readFile(outputPath);
     if (!(output instanceof Uint8Array)) throw new Error("The encoder returned an invalid file.");
-    return new Blob([output], { type: format.mimeType });
+    return { blob: new Blob([output], { type: format.mimeType }), extension: format.extension, mimeType: format.mimeType };
   } finally {
     for (const path of filesToClean) {
       try {
@@ -642,6 +588,89 @@ async function encodeAnimation(ffmpeg, format, dimensions, fps) {
         console.warn(`Could not remove temporary encoder file ${path}.`, error);
       }
     }
+  }
+}
+
+function pickSupportedRecorderMime(preferredExt) {
+  if (typeof MediaRecorder === "undefined") return null;
+  const candidates = preferredExt === "mp4"
+    ? ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+    : ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"];
+  for (const mime of candidates) {
+    if (typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(mime)) {
+      return mime;
+    }
+  }
+  return "";
+}
+
+async function encodeAnimationFallback(format, dimensions, fps) {
+  const exportCanvas = document.createElement("canvas");
+  exportCanvas.width = dimensions.width;
+  exportCanvas.height = dimensions.height;
+  const exportCtx = exportCanvas.getContext("2d");
+
+  const mimeType = pickSupportedRecorderMime(format.extension);
+  if (typeof exportCanvas.captureStream === "function" && mimeType !== null) {
+    exportStatus.textContent = "Recording animation in browser...";
+    const stream = exportCanvas.captureStream(fps);
+    const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    const chunks = [];
+
+    const blob = await new Promise((resolve, reject) => {
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onerror = () => reject(new Error("Browser recording failed."));
+      recorder.onstop = () => {
+        const finalMime = recorder.mimeType || mimeType || "video/webm";
+        resolve(new Blob(chunks, { type: finalMime }));
+      };
+
+      recorder.start();
+      const frameIntervalMs = 1000 / fps;
+      let idx = 0;
+
+      const drawNext = () => {
+        if (idx >= frames.length) {
+          setTimeout(() => recorder.stop(), Math.max(50, frameIntervalMs));
+          return;
+        }
+        exportStatus.textContent = `Rendering frame ${idx + 1}/${frames.length}...`;
+        exportCtx.fillStyle = "#ffffff";
+        exportCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+        helperCtx.putImageData(frames[idx], 0, 0);
+        exportCtx.drawImage(helperCanvas, 0, 0, exportCanvas.width, exportCanvas.height);
+        idx++;
+        setTimeout(drawNext, frameIntervalMs);
+      };
+
+      drawNext();
+    });
+
+    const outExt = (recorder.mimeType || mimeType || "").includes("mp4") ? "mp4" : "webm";
+    return { blob, extension: outExt, mimeType: blob.type || "video/webm" };
+  }
+
+  exportStatus.textContent = "Video encoder unavailable; exporting frame 1 as PNG...";
+  exportCtx.fillStyle = "#ffffff";
+  exportCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+  helperCtx.putImageData(frames[0], 0, 0);
+  exportCtx.drawImage(helperCanvas, 0, 0, exportCanvas.width, exportCanvas.height);
+  const pngBlob = await new Promise((resolve, reject) => {
+    exportCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not export PNG."))), "image/png");
+  });
+  return { blob: pngBlob, extension: "png", mimeType: "image/png" };
+}
+
+async function encodeAnimation(format, dimensions, fps) {
+  try {
+    exportStatus.textContent = "Loading encoder (about 35 MB on the first export)...";
+    const ffmpeg = await getFFmpeg();
+    return await encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps);
+  } catch (ffmpegError) {
+    console.warn("FFmpeg core unavailable, falling back to browser recorder:", ffmpegError);
+    return await encodeAnimationFallback(format, dimensions, fps);
   }
 }
 
@@ -702,27 +731,29 @@ confirmExportBtn.addEventListener("click", async () => {
 
     const dimensions = getExportDimensions(exportResolutionInput.value);
     const fps = Math.min(60, Math.max(1, Number(document.getElementById("fpsInput").value) || 12));
-    exportStatus.textContent = "Loading encoder (about 35 MB on the first export)...";
-    const ffmpeg = await getFFmpeg();
-    const blob = await encodeAnimation(ffmpeg, format, dimensions, fps);
+    const exported = await encodeAnimation(format, dimensions, fps);
 
     if (fileHandle) {
       const writable = await fileHandle.createWritable();
-      await writable.write(blob);
+      await writable.write(exported.blob);
       await writable.close();
     } else {
-      const url = URL.createObjectURL(blob);
+      const url = URL.createObjectURL(exported.blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `animation.${format.extension}`;
+      link.download = `animation.${exported.extension}`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     exportStatus.textContent =
-      `Saved ${format.extension.toUpperCase()} at ${dimensions.width} x ${dimensions.height}.`;
+      `Saved ${exported.extension.toUpperCase()} at ${dimensions.width} x ${dimensions.height}.`;
   } catch (error) {
-    exportStatus.textContent = `Export failed: ${error.message}`;
+    console.error("Animation export error:", error);
+    const message = error instanceof Error
+      ? error.message
+      : (typeof error === "string" ? error : (error && error.message) || JSON.stringify(error) || "Unknown error");
+    exportStatus.textContent = `Export failed: ${message}`;
     exportStatus.dataset.error = "true";
   } finally {
     isExporting = false;
@@ -766,7 +797,6 @@ function commitSelection() {
   selectionBox.hidden = true;
   selectionBox.classList.remove('ready-to-move');
   baseImageData = null;
-  clearLassoOverlay();
 }
 
 // Call commitSelection() whenever switching to pen/eraser or changing frames!
@@ -871,7 +901,19 @@ window.addEventListener('pointerup', () => {
   }
 });
 
-
+function commitSelection() {
+  if (selState === "selected" || selState === "moving") {
+    ctx.globalCompositeOperation = "source-over";
+    ctx.putImageData(baseImageData, 0, 0);
+    ctx.drawImage(floatCanvas, selRect.x, selRect.y);
+    saveCurrentFrame();
+    updateSingleThumbnail(currentFrame);
+  }
+  selState = "idle";
+  selectionBox.hidden = true;
+  selectionBox.classList.remove("ready-to-move");
+  baseImageData = null;
+}
 
 const settingsBtn = document.getElementById('settingsBtn');
 const settingsDiv = document.getElementById('settings-header');
@@ -1832,123 +1874,3 @@ document.getElementById("fpsInput").addEventListener("change", scheduleProjectSa
 
 refreshLocalProjects();
 loadCommunityProjects();
-
-drawCanvas.addEventListener("pointerdown", (e) => {
-  if (tool !== "lasso") return;
-  const pos = getCanvasCoords(e);
-
-  if (
-    selState === "selected" &&
-    pos.x >= selRect.x && pos.x <= selRect.x + selRect.w &&
-    pos.y >= selRect.y && pos.y <= selRect.y + selRect.h
-  ) {
-    selState = "moving";
-    selectionHistoryRecorded = false;
-    dragStart = { x: pos.x - selRect.x, y: pos.y - selRect.y };
-    drawCanvas.setPointerCapture(e.pointerId);
-    return;
-  }
-
-  commitSelection();
-  selState = "selecting";
-  lassoPoints = [pos];
-  drawCanvas.setPointerCapture(e.pointerId);
-  drawLassoPath();
-});
-
-window.addEventListener("pointermove", (e) => {
-  if (tool !== "lasso") return;
-  const pos = getCanvasCoords(e);
-
-  if (selState === "selecting") {
-    lassoPoints.push(pos);
-    drawLassoPath();
-  } else if (selState === "moving") {
-    if (!selectionHistoryRecorded) {
-      recordHistory();
-      selectionHistoryRecorded = true;
-    }
-    selRect.x = pos.x - dragStart.x;
-    selRect.y = pos.y - dragStart.y;
-    updateBoxUI();
-
-    ctx.globalCompositeOperation = "source-over";
-    ctx.putImageData(baseImageData, 0, 0);
-    ctx.drawImage(floatCanvas, selRect.x, selRect.y);
-  }
-});
-
-window.addEventListener("pointerup", () => {
-  if (tool !== "lasso") return;
-
-  if (selState === "selecting") {
-    if (lassoPoints.length < 3) {
-      commitSelection();
-      clearLassoOverlay();
-      return;
-    }
-
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const pt of lassoPoints) {
-      if (pt.x < minX) minX = pt.x;
-      if (pt.y < minY) minY = pt.y;
-      if (pt.x > maxX) maxX = pt.x;
-      if (pt.y > maxY) maxY = pt.y;
-    }
-
-    minX = Math.max(0, Math.floor(minX));
-    minY = Math.max(0, Math.floor(minY));
-    maxX = Math.min(drawCanvas.width, Math.ceil(maxX));
-    maxY = Math.min(drawCanvas.height, Math.ceil(maxY));
-
-    const w = maxX - minX;
-    const h = maxY - minY;
-
-    if (w < 3 || h < 3) {
-      commitSelection();
-      clearLassoOverlay();
-      return;
-    }
-
-    selRect = { x: minX, y: minY, w, h };
-    floatCanvas.width = w;
-    floatCanvas.height = h;
-
-    floatCtx.clearRect(0, 0, w, h);
-    floatCtx.save();
-    traceLassoPolygon(floatCtx, minX, minY);
-    floatCtx.clip();
-    floatCtx.drawImage(drawCanvas, minX, minY, w, h, 0, 0, w, h);
-    floatCtx.restore();
-
-    ctx.save();
-    traceLassoPolygon(ctx, 0, 0);
-    ctx.clip();
-    ctx.clearRect(minX, minY, w, h);
-    ctx.restore();
-
-    baseImageData = ctx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
-
-    ctx.globalCompositeOperation = "source-over";
-    ctx.drawImage(floatCanvas, selRect.x, selRect.y);
-
-    clearLassoOverlay();
-    updateBoxUI();
-    selectionBox.hidden = false;
-    selState = "selected";
-    selectionBox.classList.add("ready-to-move");
-  } else if (selState === "moving") {
-    selState = "selected";
-  }
-});
-
-drawCanvas.addEventListener("pointercancel", () => {
-  if (tool === "lasso") {
-    commitSelection();
-  }
-});
-
-
-
-
-
