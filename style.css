@@ -382,6 +382,28 @@ input[type="number"] {
   padding: 12px 0 24px;
 }
 
+.community-view .toolbar,
+.community-view #settingsBtn,
+.community-view #settings-header,
+.community-view #contextMenu,
+.community-view #exportBtn,
+.community-view #exportProjectBtn,
+.community-view #importProjectBtn,
+.community-view #projectInput,
+.community-view #dupFrameBtn,
+.community-view #delFrameBtn,
+.community-view #audioUploadBtn,
+.community-view #audioInput,
+.community-view #audioFileName {
+  display: none !important;
+}
+
+.community-view #drawCanvas {
+  cursor: default;
+  pointer-events: none;
+  touch-action: pan-y;
+}
+
 .editor-header {
   width: 100%;
   padding: 4px 0 12px;
