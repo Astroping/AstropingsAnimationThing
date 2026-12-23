@@ -1357,7 +1357,7 @@ function createProjectCard(project, { onOpen, isCommunity = false }) {
   title.textContent = project.title || project.name;
   const details = document.createElement("span");
   details.textContent = isCommunity
-    ? `Watch · By ${project.author}${project.description ? ` · ${project.description}` : ""}`
+    ? `By ${project.author}${project.description ? ` · ${project.description}` : ""}`
     : `Updated ${new Date(project.updatedAt).toLocaleDateString()}`;
   openButton.append(title, details);
   card.appendChild(openButton);
@@ -1432,14 +1432,6 @@ function updateProjectTitle() {
 function showProjectEditor() {
   homeView.hidden = true;
   editorView.hidden = false;
-  editorView.classList.toggle("community-view", activeProjectIsCommunity);
-  document.getElementById("renameActiveProjectBtn").hidden = activeProjectIsCommunity;
-  document.getElementById("drawCanvas").style.pointerEvents =
-    activeProjectIsCommunity ? "none" : "";
-  drawCanvas.style.cursor = activeProjectIsCommunity ? "default" : "crosshair";
-  projectSaveStatus.textContent = activeProjectIsCommunity
-    ? "Community project · View only"
-    : "Saved in this browser";
   updateProjectTitle();
 }
 
@@ -1470,9 +1462,7 @@ async function loadProjectIntoEditor(project, id, name, isCommunityCopy = false)
     clearAudioFile();
   }
 
-  projectSaveStatus.textContent = isCommunityCopy
-    ? "Community project · View only"
-    : "Saved in this browser";
+  projectSaveStatus.textContent = "Saved in this browser";
   showProjectEditor();
 }
 
@@ -1490,7 +1480,6 @@ async function openStoredProject(id) {
 }
 
 async function persistActiveProject() {
-  if (activeProjectIsCommunity) return;
   if (!activeProjectId) return;
   if (projectPersistPromise) {
     saveRequestedDuringPersist = true;
@@ -1549,7 +1538,7 @@ async function persistActiveProject() {
 }
 
 function scheduleProjectSave() {
-  if (!activeProjectId || activeProjectIsCommunity || suppressProjectAutosave) return;
+  if (!activeProjectId || suppressProjectAutosave) return;
   if (isPersistingProject) {
     saveRequestedDuringPersist = true;
     return;
@@ -1587,12 +1576,8 @@ async function startNewProject(name = "Untitled project") {
 async function returnToProjects() {
   stopPlaybackForNavigation();
   try {
-    if (!activeProjectIsCommunity) {
-      await persistActiveProject();
-    }
+    await persistActiveProject();
     activeProjectId = null;
-    activeProjectIsCommunity = false;
-    editorView.classList.remove("community-view");
     homeView.hidden = false;
     editorView.hidden = true;
     document.title = "Astroping's Animation Thing";
@@ -1688,6 +1673,8 @@ async function openCommunityProject(project) {
     }
     const parsedProject = await parseProjectFile(file);
     await loadProjectIntoEditor(parsedProject, createProjectId(), project.title, true);
+    await persistActiveProject();
+    await refreshLocalProjects();
   } catch (error) {
     setHomeStatus(communityStatus, `Could not open community project: ${error.message}`, true);
   }
