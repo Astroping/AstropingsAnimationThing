@@ -108,7 +108,7 @@ input[type="number"] {
 .stage canvas {
   position: absolute; top: 0; left: 0; width: 100%; height: 100%;
   touch-action: none;
-  cursor: none;  /* Default cursor for drawing */
+  cursor: crosshair;  /* Default cursor for drawing */
 }
 #onionCanvas { opacity: 0.25; pointer-events: none; }
 
@@ -242,32 +242,6 @@ input[type="number"] {
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-}
-
-.layer-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.layer-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  font-size: 0.875rem;
-}
-
-.layer-chip.active {
-  background: #2563eb;
-  color: #fff;
-}
-
-.layer-vis-btn {
-  padding: 2px 6px;
-  font-size: 0.75rem;
 }
 
 .home-header {
@@ -630,3 +604,4 @@ input[type="number"] {
   cursor: wait;
   opacity: 0.65;
 }
+
