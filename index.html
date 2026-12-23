@@ -116,6 +116,9 @@
     <button id="selectBtn" title="Select">
       <i class="fa-solid fa-object-group"></i>
     </button>
+    <button id="lassoBtn" title="Lasso Select">
+      <i class="fa-solid fa-draw-polygon"></i>
+    </button>
     <input type="color" id="colorPicker" value="#111111" title="Brush Color" />
     <label>Size<input type="range" id="brushSize" min="1" max="60" value="4" /></label>
     <button id="onionBtn" class="active">
@@ -138,7 +141,9 @@
   <!-- Drawing Stage -->
   <div class="stage">
     <canvas class="canvas" id="onionCanvas" width="1080" height="720"></canvas>
+    <canvas class="canvas" id="compositeCanvas" width="1080" height="720"></canvas>
     <canvas class="canvas" id="drawCanvas" width="1080" height="720"></canvas>
+    <canvas class="canvas" id="layerOverlayCanvas" width="1080" height="720"></canvas>
     <div id="brushCursor" hidden></div>
     <div id="selectionBox" hidden></div>
   </div>
@@ -160,6 +165,14 @@
     <input type="file" id="audioInput" accept="audio/*" hidden />
     <span id="audioFileName">No audio</span>
   </div>
+
+  <section id="layersPanel" class="layers-panel" aria-labelledby="layersHeading">
+    <div class="layers-heading">
+      <h2 id="layersHeading">Layers</h2>
+      <button id="addLayerBtn" type="button">Add layer</button>
+    </div>
+    <div id="layerList" class="layer-list"></div>
+  </section>
 
   <dialog id="exportDialog" class="export-dialog" aria-labelledby="exportDialogTitle">
     <div class="export-dialog-content">
