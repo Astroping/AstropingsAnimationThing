@@ -9,25 +9,39 @@ const helperCanvas = document.createElement("canvas");
 helperCanvas.width = drawCanvas.width;
 helperCanvas.height = drawCanvas.height;
 const helperCtx = helperCanvas.getContext("2d");
-const themeToggle = document.getElementById('themeBtn');
 
-themeToggle.addEventListener('click', () => {
-    document.body.classList.toggle('dark-mode');
-    const icon = themeToggle.querySelector('i');
-    icon.classList.toggle('fa-moon');
-    icon.classList.toggle('fa-sun');
+const brushCursor = document.getElementById("brushCursor");
+const brushSizeInput = document.getElementById("brushSize");
+const selectionBox = document.getElementById("selectionBox");
+const selectBtn = document.getElementById("selectBtn");
 
-    if (document.body.classList.contains('dark-mode')) {
-        localStorage.setItem('theme', 'dark-mode');
-    } else { 
-        localStorage.removeItem('theme');
-    }
-});
+const settingsBtn = document.getElementById("settingsBtn");
+const settingsDiv = document.getElementById("settings-header");
+const closeSettingsBtn = document.getElementById("closeSettingsBtn");
 
-if (localStorage.getItem('theme') === 'dark-mode') {
-    document.body.classList.add('dark-mode');
-    themeToggle.querySelector('i').classList.replace('fa-moon', 'fa-sun');
-};
+const mode1Btn = document.getElementById("mode1Btn");
+const mode2Btn = document.getElementById("mode2Btn");
+const bgColorPicker = document.getElementById("bgColorPicker");
+const textColorPicker = document.getElementById("textColorPicker");
+const themeBtn = document.getElementById("themeBtn");
+
+const audioUploadBtn = document.getElementById("audioUploadBtn");
+const audioInput = document.getElementById("audioInput");
+const audioFileName = document.getElementById("audioFileName");
+const waveCanvas = document.getElementById("waveformCanvas");
+const waveCtx = waveCanvas.getContext("2d");
+
+const exportProjectBtn = document.getElementById("exportProjectBtn");
+const importProjectBtn = document.getElementById("importProjectBtn");
+const projectInput = document.getElementById("projectInput");
+
+const exportBtn = document.getElementById("exportBtn");
+const exportDialog = document.getElementById("exportDialog");
+const exportFormatInput = document.getElementById("exportFormatInput");
+const exportResolutionInput = document.getElementById("exportResolutionInput");
+const exportStatus = document.getElementById("exportStatus");
+const confirmExportBtn = document.getElementById("confirmExportBtn");
+const cancelExportBtn = document.getElementById("cancelExportBtn");
 
 // App State
 let frames = [ctx.createImageData(drawCanvas.width, drawCanvas.height)];
@@ -37,6 +51,7 @@ let tool = "pen";
 let onionEnabled = true;
 let playTimer = null;
 let points = [];
+
 let activeProjectId = null;
 let activeProjectName = "Untitled project";
 let activeProjectIsCommunity = false;
@@ -45,6 +60,7 @@ let isPersistingProject = false;
 let saveRequestedDuringPersist = false;
 let suppressProjectAutosave = false;
 let projectPersistPromise = null;
+
 const undoStack = [];
 const redoStack = [];
 const maxHistoryEntries = 30;
@@ -59,6 +75,28 @@ layerWorkCanvas.height = drawCanvas.height;
 const layerWorkCtx = layerWorkCanvas.getContext("2d", { willReadFrequently: true });
 layerWorkCtx.lineCap = "round";
 layerWorkCtx.lineJoin = "round";
+
+// Offscreen canvas to hold cut pixels with transparency intact
+const floatCanvas = document.createElement("canvas");
+const floatCtx = floatCanvas.getContext("2d");
+
+let selState = "idle"; // "idle" | "selecting" | "selected" | "moving"
+let selRect = { x: 0, y: 0, w: 0, h: 0 };
+let dragStart = { x: 0, y: 0 };
+let baseImageData = null; // Stores canvas state behind the floating selection
+let selectionHistoryRecorded = false;
+
+let currentMode = "mode1";
+let isDark = localStorage.getItem("theme") === "dark-mode";
+
+let bgAudio = new Audio();
+let wavePeaks = []; // Stores normalized peak heights (0 to 1)
+let decodedAudioBuffer = null;
+let bgAudioUrl = null;
+let bgAudioFileName = null;
+
+ctx.lineCap = "round";
+ctx.lineJoin = "round";
 
 function createFrameLayers() {
   return layers.map(() => ctx.createImageData(drawCanvas.width, drawCanvas.height));
@@ -79,13 +117,97 @@ function compositeFrame(targetCtx, frameLayers, { includeHidden = false } = {}) 
   targetCtx.restore();
 }
 
+// --- Theme & Appearance ---
+function syncThemeIcon() {
+  const icon = themeBtn?.querySelector("i");
+  if (!icon) return;
+  icon.classList.toggle("fa-moon", !isDark);
+  icon.classList.toggle("fa-sun", isDark);
+}
+
+function applyColors(bg, text) {
+  document.documentElement.style.setProperty("--bg-color", bg);
+  document.documentElement.style.setProperty("--text-color", text);
+  document.body.style.backgroundColor = bg;
+  document.body.style.color = text;
+}
+
+function setMode(selected) {
+  currentMode = selected;
+
+  mode1Btn.classList.toggle("active", selected === "mode1");
+  mode2Btn.classList.toggle("active", selected === "mode2");
+
+  if (selected === "mode1") {
+    themeBtn.hidden = false;
+    bgColorPicker.hidden = true;
+    textColorPicker.hidden = true;
+    document.body.classList.toggle("dark-mode", isDark);
+    syncThemeIcon();
+    applyColors(isDark ? "#18181b" : "#ffffff", isDark ? "#f4f4f5" : "#111111");
+  } else {
+    themeBtn.hidden = true;
+    bgColorPicker.hidden = false;
+    textColorPicker.hidden = false;
+    document.body.classList.remove("dark-mode");
+    applyColors(bgColorPicker.value, textColorPicker.value);
+  }
+
+  if (wavePeaks.length > 0) {
+    const progress = bgAudio.duration ? bgAudio.currentTime / bgAudio.duration : 0;
+    drawWaveform(progress);
+  }
+}
+
+themeBtn.addEventListener("click", () => {
+  isDark = !isDark;
+  if (isDark) {
+    localStorage.setItem("theme", "dark-mode");
+  } else {
+    localStorage.removeItem("theme");
+  }
+  setMode("mode1");
+});
+
+settingsBtn.addEventListener("click", () => {
+  settingsDiv.hidden = !settingsDiv.hidden;
+});
+
+closeSettingsBtn.addEventListener("click", () => {
+  settingsDiv.hidden = true;
+});
+
+mode1Btn.addEventListener("click", () => setMode("mode1"));
+mode2Btn.addEventListener("click", () => setMode("mode2"));
+
+bgColorPicker.addEventListener("input", () => {
+  if (currentMode === "mode2") {
+    applyColors(bgColorPicker.value, textColorPicker.value);
+  }
+});
+
+textColorPicker.addEventListener("input", () => {
+  if (currentMode === "mode2") {
+    applyColors(bgColorPicker.value, textColorPicker.value);
+  }
+});
+
+setMode("mode1");
+
+// --- History (Undo / Redo) ---
+function cloneFrames(sourceFrames) {
+  return sourceFrames.map(
+    (imgData) => new ImageData(new Uint8ClampedArray(imgData.data), imgData.width, imgData.height)
+  );
+}
+
 function updateHistoryButtons() {
   document.getElementById("undoBtn").disabled = playTimer !== null || undoStack.length === 0;
   document.getElementById("redoBtn").disabled = playTimer !== null || redoStack.length === 0;
 }
 
 function recordHistory() {
-  undoStack.push({ frames: frames.slice(), currentFrame });
+  undoStack.push({ frames: cloneFrames(frames), currentFrame });
   if (undoStack.length > maxHistoryEntries) undoStack.shift();
   redoStack.length = 0;
   updateHistoryButtons();
@@ -100,9 +222,9 @@ function clearHistory() {
 function restoreHistory(source, destination) {
   if (playTimer || source.length === 0) return;
   commitSelection();
-  destination.push({ frames: frames.slice(), currentFrame });
+  destination.push({ frames: cloneFrames(frames), currentFrame });
   const state = source.pop();
-  frames = state.frames.slice();
+  frames = cloneFrames(state.frames);
   currentFrame = Math.min(state.currentFrame, frames.length - 1);
   loadFrame(currentFrame, true);
   updateHistoryButtons();
@@ -111,14 +233,19 @@ function restoreHistory(source, destination) {
 document.getElementById("undoBtn").addEventListener("click", () => {
   restoreHistory(undoStack, redoStack);
 });
+
 document.getElementById("redoBtn").addEventListener("click", () => {
   restoreHistory(redoStack, undoStack);
 });
 
 document.addEventListener("keydown", (event) => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-  if (event.target instanceof HTMLElement &&
-      (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return;
+  if (
+    event.target instanceof HTMLElement &&
+    (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))
+  ) {
+    return;
+  }
   if (event.key.toLowerCase() === "z") {
     event.preventDefault();
     restoreHistory(event.shiftKey ? redoStack : undoStack, event.shiftKey ? undoStack : redoStack);
@@ -128,13 +255,25 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-ctx.lineCap = "round";
-ctx.lineJoin = "round";
-
 // --- 1. Drawing Logic (Mouse, Touch & Stylus) ---
+function getCoords(e) {
+  const rect = drawCanvas.getBoundingClientRect();
+  return {
+    x: (e.clientX - rect.left) * (drawCanvas.width / rect.width),
+    y: (e.clientY - rect.top) * (drawCanvas.height / rect.height)
+  };
+}
+
+function getCanvasCoords(e) {
+  const rect = drawCanvas.getBoundingClientRect();
+  return {
+    x: Math.round((e.clientX - rect.left) * (drawCanvas.width / rect.width)),
+    y: Math.round((e.clientY - rect.top) * (drawCanvas.height / rect.height))
+  };
+}
+
 drawCanvas.addEventListener("pointerdown", (e) => {
-  if (playTimer) return;
-  if (tool === "select") return;
+  if (playTimer || tool === "select") return;
 
   recordHistory();
   isDrawing = true;
@@ -158,16 +297,12 @@ drawCanvas.addEventListener("pointerdown", (e) => {
 });
 
 drawCanvas.addEventListener("pointermove", (e) => {
-  if (!isDrawing) return;
-  if (tool === "select") return;
+  if (!isDrawing || tool === "select") return;
 
-  // Use coalesced events if available for higher-precision stylus/mouse tracking
   const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
   for (const ev of events) {
     const raw = getCoords(ev);
     const prev = points[points.length - 1];
-
-    // Light input stabilization (0.55 = balanced smoothing, lower = stronger pull)
     const smoothFactor = 0.55;
     points.push({
       x: prev.x + (raw.x - prev.x) * smoothFactor,
@@ -183,12 +318,12 @@ drawCanvas.addEventListener("pointerup", () => {
   if (!isDrawing) return;
   isDrawing = false;
   points = [];
+  ctx.globalCompositeOperation = "source-over";
   saveCurrentFrame();
   updateSingleThumbnail(currentFrame);
 });
 
 function renderSmoothStroke() {
-  // Restore clean frame state so the stroke doesn't layer over itself
   ctx.save();
   ctx.globalCompositeOperation = "source-over";
   ctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
@@ -220,13 +355,118 @@ function renderSmoothStroke() {
   ctx.stroke();
 }
 
-function getCoords(e) {
+// --- Selection Tool ---
+function updateBoxUI() {
   const rect = drawCanvas.getBoundingClientRect();
-  return {
-    x: (e.clientX - rect.left) * (drawCanvas.width / rect.width),
-    y: (e.clientY - rect.top) * (drawCanvas.height / rect.height)
-  };
+  const scaleX = rect.width / drawCanvas.width;
+  const scaleY = rect.height / drawCanvas.height;
+  selectionBox.style.left = `${selRect.x * scaleX}px`;
+  selectionBox.style.top = `${selRect.y * scaleY}px`;
+  selectionBox.style.width = `${selRect.w * scaleX}px`;
+  selectionBox.style.height = `${selRect.h * scaleY}px`;
 }
+
+function commitSelection() {
+  if (selState === "selected" || selState === "moving") {
+    ctx.save();
+    ctx.globalCompositeOperation = "source-over";
+    ctx.putImageData(baseImageData, 0, 0);
+    ctx.drawImage(floatCanvas, selRect.x, selRect.y);
+    ctx.restore();
+    saveCurrentFrame();
+    updateSingleThumbnail(currentFrame);
+  }
+  selState = "idle";
+  selectionBox.hidden = true;
+  selectionBox.classList.remove("ready-to-move");
+  baseImageData = null;
+  selectionHistoryRecorded = false;
+}
+
+selectBtn.addEventListener("click", () => {
+  commitSelection();
+  setTool("select");
+  brushCursor.hidden = true;
+});
+
+drawCanvas.addEventListener("pointerdown", (e) => {
+  if (tool !== "select" || playTimer) return;
+  const pos = getCanvasCoords(e);
+
+  if (
+    selState === "selected" &&
+    pos.x >= selRect.x && pos.x <= selRect.x + selRect.w &&
+    pos.y >= selRect.y && pos.y <= selRect.y + selRect.h
+  ) {
+    recordHistory();
+    selState = "moving";
+    selectionHistoryRecorded = true;
+    dragStart = { x: pos.x - selRect.x, y: pos.y - selRect.y };
+    return;
+  }
+
+  commitSelection();
+  selState = "selecting";
+  dragStart = pos;
+  selRect = { x: pos.x, y: pos.y, w: 0, h: 0 };
+  updateBoxUI();
+  selectionBox.hidden = false;
+});
+
+window.addEventListener("pointermove", (e) => {
+  if (tool !== "select") return;
+  const pos = getCanvasCoords(e);
+
+  if (selState === "selecting") {
+    selRect.x = Math.min(dragStart.x, pos.x);
+    selRect.y = Math.min(dragStart.y, pos.y);
+    selRect.w = Math.abs(pos.x - dragStart.x);
+    selRect.h = Math.abs(pos.y - dragStart.y);
+    updateBoxUI();
+  } else if (selState === "moving") {
+    if (!selectionHistoryRecorded) {
+      recordHistory();
+      selectionHistoryRecorded = true;
+    }
+    selRect.x = pos.x - dragStart.x;
+    selRect.y = pos.y - dragStart.y;
+    updateBoxUI();
+
+    ctx.save();
+    ctx.globalCompositeOperation = "source-over";
+    ctx.putImageData(baseImageData, 0, 0);
+    ctx.drawImage(floatCanvas, selRect.x, selRect.y);
+    ctx.restore();
+  }
+});
+
+window.addEventListener("pointerup", () => {
+  if (tool !== "select") return;
+
+  if (selState === "selecting") {
+    if (selRect.w < 3 || selRect.h < 3) {
+      commitSelection();
+      return;
+    }
+
+    floatCanvas.width = selRect.w;
+    floatCanvas.height = selRect.h;
+    const pickedPixels = ctx.getImageData(selRect.x, selRect.y, selRect.w, selRect.h);
+    floatCtx.putImageData(pickedPixels, 0, 0);
+
+    ctx.clearRect(selRect.x, selRect.y, selRect.w, selRect.h);
+    baseImageData = ctx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+
+    ctx.drawImage(floatCanvas, selRect.x, selRect.y);
+
+    selState = "selected";
+    selectionBox.classList.add("ready-to-move");
+  } else if (selState === "moving") {
+    selState = "selected";
+    saveCurrentFrame();
+    updateSingleThumbnail(currentFrame);
+  }
+});
 
 // --- 2. Frame Storage, Onion Skin & Visible Timeline ---
 function saveCurrentFrame() {
@@ -255,6 +495,7 @@ function renderTimeline() {
     card.appendChild(badge);
     card.onclick = () => {
       if (playTimer) return;
+      commitSelection();
       saveCurrentFrame();
       loadFrame(index);
     };
@@ -262,7 +503,6 @@ function renderTimeline() {
     timelineStrip.appendChild(card);
   });
 
-  // Trailing "+" button to append a blank frame directly from the timeline
   const addCard = document.createElement("button");
   addCard.className = "add-card";
   addCard.title = "Add Blank Frame";
@@ -318,6 +558,13 @@ function loadFrame(index, rebuildStrip = false) {
 }
 
 // --- 3. Timeline & Tool Actions ---
+function setTool(selected) {
+  tool = selected;
+  document.getElementById("penBtn").classList.toggle("active", tool === "pen");
+  document.getElementById("eraserBtn").classList.toggle("active", tool === "eraser");
+  selectBtn.classList.toggle("active", tool === "select");
+}
+
 function addBlankFrame() {
   if (playTimer) return;
   commitSelection();
@@ -326,17 +573,18 @@ function addBlankFrame() {
   const blank = ctx.createImageData(drawCanvas.width, drawCanvas.height);
   frames.splice(currentFrame + 1, 0, blank);
   loadFrame(currentFrame + 1, true);
+  scheduleProjectSave();
 }
 
-document.getElementById("penBtn").onclick = () => setTool("pen");
-document.getElementById("eraserBtn").onclick = () => setTool("eraser");
+document.getElementById("penBtn").onclick = () => {
+  commitSelection();
+  setTool("pen");
+};
 
-function setTool(selected) {
-  tool = selected;
-  document.getElementById("penBtn").classList.toggle("active", tool === "pen");
-  document.getElementById("eraserBtn").classList.toggle("active", tool === "eraser");
-  document.getElementById("selectBtn").classList.toggle("active", tool === "select");
-}
+document.getElementById("eraserBtn").onclick = () => {
+  commitSelection();
+  setTool("eraser");
+};
 
 document.getElementById("onionBtn").onclick = (e) => {
   onionEnabled = !onionEnabled;
@@ -356,11 +604,19 @@ document.getElementById("clearBtn").onclick = () => {
 };
 
 document.getElementById("prevBtn").onclick = () => {
-  if (currentFrame > 0) { saveCurrentFrame(); loadFrame(currentFrame - 1); }
+  if (currentFrame > 0) {
+    commitSelection();
+    saveCurrentFrame();
+    loadFrame(currentFrame - 1);
+  }
 };
 
 document.getElementById("nextBtn").onclick = () => {
-  if (currentFrame < frames.length - 1) { saveCurrentFrame(); loadFrame(currentFrame + 1); }
+  if (currentFrame < frames.length - 1) {
+    commitSelection();
+    saveCurrentFrame();
+    loadFrame(currentFrame + 1);
+  }
 };
 
 document.getElementById("dupFrameBtn").onclick = () => {
@@ -370,10 +626,12 @@ document.getElementById("dupFrameBtn").onclick = () => {
   recordHistory();
   const copy = new ImageData(
     new Uint8ClampedArray(frames[currentFrame].data),
-    drawCanvas.width, drawCanvas.height
+    drawCanvas.width,
+    drawCanvas.height
   );
   frames.splice(currentFrame + 1, 0, copy);
   loadFrame(currentFrame + 1, true);
+  scheduleProjectSave();
 };
 
 document.getElementById("delFrameBtn").onclick = () => {
@@ -383,6 +641,7 @@ document.getElementById("delFrameBtn").onclick = () => {
   recordHistory();
   frames.splice(currentFrame, 1);
   loadFrame(Math.max(0, currentFrame - 1), true);
+  scheduleProjectSave();
 };
 
 // --- 4. Playback Loop ---
@@ -395,6 +654,7 @@ document.getElementById("playBtn").onclick = (e) => {
     loadFrame(currentFrame);
     updateHistoryButtons();
   } else {
+    commitSelection();
     saveCurrentFrame();
     onionCtx.clearRect(0, 0, onionCanvas.width, onionCanvas.height);
     e.target.textContent = "Stop";
@@ -410,16 +670,12 @@ document.getElementById("playBtn").onclick = (e) => {
   }
 };
 
-// Initialize timeline on load
 renderTimeline();
 updateHistoryButtons();
 
 // --- 5. Brush Cursor Ring ---
-const brushCursor = document.getElementById("brushCursor");
-const brushSizeInput = document.getElementById("brushSize");
-
 function updateBrushCursor(e) {
-  if (playTimer) {
+  if (playTimer || tool === "select") {
     brushCursor.hidden = true;
     return;
   }
@@ -436,7 +692,6 @@ function updateBrushCursor(e) {
     brushCursor.style.top = `${e.clientY - rect.top}px`;
   }
 
-  // Optional: tint the ring lightly to match the active brush or eraser
   brushCursor.style.backgroundColor =
     tool === "eraser" ? "rgba(255, 255, 255, 0.35)" : "transparent";
 
@@ -449,10 +704,10 @@ drawCanvas.addEventListener("pointerleave", () => {
   brushCursor.hidden = true;
 });
 
-// Resize the ring immediately if you adjust the slider or use the scroll wheel
 brushSizeInput.addEventListener("input", () => {
   updateBrushCursor();
 });
+
 drawCanvas.addEventListener("wheel", (e) => {
   e.preventDefault();
   const step = e.deltaY < 0 ? 1 : -1;
@@ -461,14 +716,6 @@ drawCanvas.addEventListener("wheel", (e) => {
 }, { passive: false });
 
 // --- 6. Export Animation ---
-const exportBtn = document.getElementById("exportBtn");
-const exportDialog = document.getElementById("exportDialog");
-const exportFormatInput = document.getElementById("exportFormatInput");
-const exportResolutionInput = document.getElementById("exportResolutionInput");
-const exportStatus = document.getElementById("exportStatus");
-const confirmExportBtn = document.getElementById("confirmExportBtn");
-const cancelExportBtn = document.getElementById("cancelExportBtn");
-
 const FFMPEG_VERSION = "0.12.10";
 const FFMPEG_UTIL_VERSION = "0.12.2";
 const FFMPEG_CORE_VERSION = "0.12.10";
@@ -794,247 +1041,7 @@ confirmExportBtn.addEventListener("click", async () => {
   }
 });
 
-const selectionBox = document.getElementById('selectionBox');
-const selectBtn = document.getElementById('selectBtn');
-
-// Offscreen canvas to hold cut pixels with transparency intact
-const floatCanvas = document.createElement('canvas');
-const floatCtx = floatCanvas.getContext('2d');
-
-// Remove currentTool; use 'tool' as the single source of truth
-let selState = 'idle';   // 'idle' | 'selecting' | 'selected' | 'moving'
-let selRect = { x: 0, y: 0, w: 0, h: 0 };
-let dragStart = { x: 0, y: 0 };
-let baseImageData = null; // Stores canvas state behind the floating selection
-let selectionHistoryRecorded = false;
-
-// Activate Select Tool
-selectBtn.addEventListener('click', () => {
-  commitSelection();
-  setTool('select');
-  document.querySelectorAll('.toolbar button').forEach(b => b.classList.remove('active'));
-  selectBtn.classList.add('active');
-  document.getElementById('brushCursor').hidden = true;
-});
-
-// Helper: stamp floating pixels permanently back onto drawCanvas
-function commitSelection() {
-  if (selState === 'selected' || selState === 'moving') {
-    ctx.putImageData(baseImageData, 0, 0);
-    ctx.drawImage(floatCanvas, selRect.x, selRect.y);
-  }
-  selState = 'idle';
-  selectionBox.hidden = true;
-  selectionBox.classList.remove('ready-to-move');
-  baseImageData = null;
-}
-
-// Call commitSelection() whenever switching to pen/eraser or changing frames!
-document.getElementById('penBtn').addEventListener('click', () => { commitSelection(); setTool('pen'); });
-document.getElementById('eraserBtn').addEventListener('click', () => { commitSelection(); setTool('eraser'); });
-
-function getCanvasCoords(e) {
-  const rect = drawCanvas.getBoundingClientRect();
-  return {
-    x: Math.round((e.clientX - rect.left) * (drawCanvas.width / rect.width)),
-    y: Math.round((e.clientY - rect.top) * (drawCanvas.height / rect.height))
-  };
-}
-
-function updateBoxUI() {
-  const rect = drawCanvas.getBoundingClientRect();
-  const scaleX = rect.width / drawCanvas.width;
-  const scaleY = rect.height / drawCanvas.height;
-  selectionBox.style.left = `${selRect.x * scaleX}px`;
-  selectionBox.style.top = `${selRect.y * scaleY}px`;
-  selectionBox.style.width = `${selRect.w * scaleX}px`;
-  selectionBox.style.height = `${selRect.h * scaleY}px`;
-}
-
-drawCanvas.addEventListener('pointerdown', (e) => {
-  if (tool !== 'select') return;
-  const pos = getCanvasCoords(e);
-
-  // 1. Check if clicking inside an existing selection to drag it
-  if (
-    selState === 'selected' &&
-    pos.x >= selRect.x && pos.x <= selRect.x + selRect.w &&
-    pos.y >= selRect.y && pos.y <= selRect.y + selRect.h
-  ) {
-    selState = 'moving';
-    selectionHistoryRecorded = false;
-    dragStart = { x: pos.x - selRect.x, y: pos.y - selRect.y };
-    return;
-  }
-
-  // 2. Otherwise commit any previous selection and start a new marquee box
-  commitSelection();
-  selState = 'selecting';
-  dragStart = pos;
-  selRect = { x: pos.x, y: pos.y, w: 0, h: 0 };
-  updateBoxUI();
-  selectionBox.hidden = false;
-});
-
-window.addEventListener('pointermove', (e) => {
-  if (tool !== 'select') return;
-  const pos = getCanvasCoords(e);
-
-  if (selState === 'selecting') {
-    selRect.x = Math.min(dragStart.x, pos.x);
-    selRect.y = Math.min(dragStart.y, pos.y);
-    selRect.w = Math.abs(pos.x - dragStart.x);
-    selRect.h = Math.abs(pos.y - dragStart.y);
-    updateBoxUI();
-  } else if (selState === 'moving') {
-    if (!selectionHistoryRecorded) {
-      recordHistory();
-      selectionHistoryRecorded = true;
-    }
-    selRect.x = pos.x - dragStart.x;
-    selRect.y = pos.y - dragStart.y;
-    updateBoxUI();
-
-    // Redraw background + floating selection at new position
-    ctx.putImageData(baseImageData, 0, 0);
-    ctx.drawImage(floatCanvas, selRect.x, selRect.y);
-  }
-});
-
-window.addEventListener('pointerup', () => {
-  if (tool !== 'select') return;
-
-  if (selState === 'selecting') {
-    // Ignore tiny accidental clicks
-    if (selRect.w < 3 || selRect.h < 3) {
-      commitSelection();
-      return;
-    }
-
-    // Lift selected pixels onto floatCanvas
-    floatCanvas.width = selRect.w;
-    floatCanvas.height = selRect.h;
-    const pickedPixels = ctx.getImageData(selRect.x, selRect.y, selRect.w, selRect.h);
-    floatCtx.putImageData(pickedPixels, 0, 0);
-
-    // Clear the original spot on drawCanvas and save the clean background
-    ctx.clearRect(selRect.x, selRect.y, selRect.w, selRect.h);
-    baseImageData = ctx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
-
-    // Draw the lifted pixels right back in place so they remain visible
-    ctx.drawImage(floatCanvas, selRect.x, selRect.y);
-
-    selState = 'selected';
-    selectionBox.classList.add('ready-to-move');
-  } else if (selState === 'moving') {
-    selState = 'selected';
-  }
-});
-
-function commitSelection() {
-  if (selState === "selected" || selState === "moving") {
-    ctx.globalCompositeOperation = "source-over";
-    ctx.putImageData(baseImageData, 0, 0);
-    ctx.drawImage(floatCanvas, selRect.x, selRect.y);
-    saveCurrentFrame();
-    updateSingleThumbnail(currentFrame);
-  }
-  selState = "idle";
-  selectionBox.hidden = true;
-  selectionBox.classList.remove("ready-to-move");
-  baseImageData = null;
-}
-
-const settingsBtn = document.getElementById('settingsBtn');
-const settingsDiv = document.getElementById('settings-header');
-const closeSettingsBtn = document.getElementById('closeSettingsBtn');
-
-const mode1Btn = document.getElementById('mode1Btn');
-const mode2Btn = document.getElementById('mode2Btn');
-const bgColorPicker = document.getElementById('bgColorPicker');
-const textColorPicker = document.getElementById('textColorPicker');
-const themeBtn = document.getElementById('themeBtn');
-
-let currentMode = 'mode1';
-let isDark = false;
-
-function applyColors(bg, text) {
-  document.documentElement.style.setProperty('--bg-color', bg);
-  document.documentElement.style.setProperty('--text-color', text);
-  document.body.style.backgroundColor = bg;
-  document.body.style.color = text;
-}
-
-// Show / Hide settings div
-settingsBtn.addEventListener('click', () => {
-  settingsDiv.hidden = !settingsDiv.hidden;
-});
-
-closeSettingsBtn.addEventListener('click', () => {
-  settingsDiv.hidden = true;
-});
-
-// Switch between Mode 1 and Mode 2
-function setMode(selected) {
-  currentMode = selected;
-
-  mode1Btn.classList.toggle('active', selected === 'mode1');
-  mode2Btn.classList.toggle('active', selected === 'mode2');
-
-  if (selected === 'mode1') {
-    // Show moon button, hide custom pickers
-    themeBtn.hidden = false;
-    bgColorPicker.hidden = true;
-    textColorPicker.hidden = true;
-    applyColors(isDark ? '#18181b' : '#ffffff', isDark ? '#f4f4f5' : '#111111');
-  } else {
-    // Hide moon button, show custom pickers
-    themeBtn.hidden = true;
-    bgColorPicker.hidden = false;
-    textColorPicker.hidden = false;
-    applyColors(bgColorPicker.value, textColorPicker.value);
-  }
-}
-
-mode1Btn.addEventListener('click', () => setMode('mode1'));
-mode2Btn.addEventListener('click', () => setMode('mode2'));
-
-// Make sure you ONLY have this one click listener for themeBtn!
-themeBtn.addEventListener('click', () => {
-  isDark = !isDark;
-  setMode('mode1');
-});
-
-// Live updates for Mode 2 color pickers
-bgColorPicker.addEventListener('input', () => {
-  if (currentMode === 'mode2') {
-    applyColors(bgColorPicker.value, textColorPicker.value);
-  }
-});
-
-textColorPicker.addEventListener('input', () => {
-  if (currentMode === 'mode2') {
-    applyColors(bgColorPicker.value, textColorPicker.value);
-  }
-});
-
-const audioUploadBtn = document.getElementById('audioUploadBtn');
-const audioInput = document.getElementById('audioInput');
-const audioFileName = document.getElementById('audioFileName');
-
-let bgAudio = new Audio();
-const waveCanvas = document.getElementById('waveformCanvas');
-const waveCtx = waveCanvas.getContext('2d');
-
-let wavePeaks = []; // Stores normalized peak heights (0 to 1)
-let decodedAudioBuffer = null;
-let bgAudioUrl = null;
-let bgAudioFileName = null;
-
-const exportProjectBtn = document.getElementById("exportProjectBtn");
-const importProjectBtn = document.getElementById("importProjectBtn");
-const projectInput = document.getElementById("projectInput");
-
+// --- 7. Project Import / Export & Audio ---
 function blobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -1192,14 +1199,15 @@ projectInput.addEventListener("change", async () => {
     } else {
       clearAudioFile();
     }
+    scheduleProjectSave();
   } catch (error) {
     alert(`Could not import project: ${error.message}`);
   }
 });
 
-audioUploadBtn.addEventListener('click', () => audioInput.click());
+audioUploadBtn.addEventListener("click", () => audioInput.click());
 
-bgAudio.addEventListener('ended', () => {
+bgAudio.addEventListener("ended", () => {
   if (!playTimer) return;
   clearInterval(playTimer);
   playTimer = null;
@@ -1254,18 +1262,16 @@ function clearAudioFile() {
   scheduleProjectSave();
 }
 
-audioInput.addEventListener('change', async (e) => {
+audioInput.addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (file) await loadAudioFile(file);
 });
 
-// 2. Sample the audio buffer into clean bars across the canvas width
 function extractPeaks(audioBuffer) {
-  // Match internal canvas resolution to its displayed CSS width
   waveCanvas.width = Math.max(160, waveCanvas.clientWidth || 720);
 
-  const channelData = audioBuffer.getChannelData(0); // First audio channel
-  const totalBars = Math.floor(waveCanvas.width / 3); // 2px bar + 1px gap
+  const channelData = audioBuffer.getChannelData(0);
+  const totalBars = Math.floor(waveCanvas.width / 3);
   const samplesPerBar = Math.floor(channelData.length / totalBars);
 
   wavePeaks = [];
@@ -1280,7 +1286,6 @@ function extractPeaks(audioBuffer) {
   }
 }
 
-// 3. Render the full-width waveform + moving playhead line
 function drawWaveform(progress = 0) {
   const width = waveCanvas.width;
   const height = waveCanvas.height;
@@ -1289,8 +1294,8 @@ function drawWaveform(progress = 0) {
   if (wavePeaks.length === 0) return;
 
   const textColor = getComputedStyle(document.documentElement)
-    .getPropertyValue('--text-color')
-    .trim() || '#3b82f6';
+    .getPropertyValue("--text-color")
+    .trim() || "#3b82f6";
 
   const centerY = height / 2;
 
@@ -1299,21 +1304,16 @@ function drawWaveform(progress = 0) {
     const barProgress = i / wavePeaks.length;
     const barHeight = Math.max(2, peak * (height - 8));
 
-    // Highlight played section vs unplayed section
     waveCtx.globalAlpha = barProgress <= progress ? 1.0 : 0.35;
     waveCtx.fillStyle = textColor;
-
-    // Draw mirrored top-and-bottom waveform bar
     waveCtx.fillRect(x, centerY - barHeight / 2, 2, barHeight);
   });
 
-  // Draw vertical playhead line
   waveCtx.globalAlpha = 1.0;
-  waveCtx.fillStyle = '#ef4444';
+  waveCtx.fillStyle = "#ef4444";
   waveCtx.fillRect(progress * width, 0, 2, height);
 }
 
-// 4. Keep the playhead moving smoothly while audio plays
 function updateWaveformPlayhead() {
   if (bgAudio.duration && !bgAudio.paused) {
     drawWaveform(bgAudio.currentTime / bgAudio.duration);
@@ -1322,8 +1322,7 @@ function updateWaveformPlayhead() {
 }
 updateWaveformPlayhead();
 
-// 5. Bonus: Click anywhere on the waveform to scrub/jump to that spot!
-waveCanvas.addEventListener('click', (e) => {
+waveCanvas.addEventListener("click", (e) => {
   if (!bgAudio.duration) return;
   const rect = waveCanvas.getBoundingClientRect();
   const clickProgress = (e.clientX - rect.left) / rect.width;
@@ -1340,6 +1339,7 @@ if ("ResizeObserver" in window) {
   }).observe(waveCanvas);
 }
 
+// --- 8. Local Library & Community Gallery ---
 const PROJECT_DATABASE = "astroping-animation-projects";
 const PROJECT_STORE = "projects";
 const COMMUNITY_INDEX_URL = "community-projects/index.json";
@@ -1605,8 +1605,7 @@ async function openStoredProject(id) {
 }
 
 async function persistActiveProject() {
-  if (activeProjectIsCommunity) return;
-  if (!activeProjectId) return;
+  if (activeProjectIsCommunity || !activeProjectId) return;
   if (projectPersistPromise) {
     saveRequestedDuringPersist = true;
     return projectPersistPromise;
@@ -1641,9 +1640,7 @@ async function persistActiveProject() {
           updatedAt: Date.now()
         });
         if (activeProjectId === projectId) {
-          projectSaveStatus.textContent = activeProjectIsCommunity
-            ? "Community copy saved in this browser"
-            : "Saved in this browser";
+          projectSaveStatus.textContent = "Saved in this browser";
         }
       } catch (error) {
         if (activeProjectId === projectId) {
