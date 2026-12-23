@@ -20,6 +20,11 @@
   --text-color: var(--text-color-dark);
 }
 
+#lassoCanvas {
+  pointer-events: none;
+  z-index: 15;
+}
+
 body.dark-mode {
   --bg-color: var(--background-color-dark);
   --text-color: var(--text-color-dark);
@@ -106,57 +111,6 @@ input[type="number"] {
   cursor: crosshair;  /* Default cursor for drawing */
 }
 #onionCanvas { opacity: 0.25; pointer-events: none; }
-#layerOverlayCanvas { pointer-events: none; }
-
-.layers-panel {
-  width: min(720px, 95vw);
-  background: var(--toolbar-color);
-  color: var(--text-color);
-  padding: 10px;
-  border-radius: 10px;
-}
-
-.layers-heading,
-.layer-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.layers-heading {
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-
-.layers-heading h2 {
-  margin: 0;
-  font-size: 1rem;
-}
-
-.layer-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.layer-row {
-  padding: 6px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-}
-
-.layer-row.active {
-  border-color: #60a5fa;
-}
-
-.layer-select {
-  flex: 1;
-  text-align: left;
-}
-
-.layer-select[aria-pressed="true"] {
-  font-weight: 700;
-}
 
 /* Visible Horizontal Timeline Strip */
 .timeline-wrapper {
@@ -256,42 +210,6 @@ input[type="number"] {
 #selectionBox.ready-to-move {
   border-style: solid;
   cursor: move;
-}
-
-.transform-handle {
-  position: absolute;
-  width: 9px;
-  height: 9px;
-  border: 1px solid #1d4ed8;
-  border-radius: 2px;
-  background: #fff;
-  pointer-events: auto;
-}
-
-.transform-handle[data-handle="nw"] { top: 0; left: 0; cursor: nwse-resize; }
-.transform-handle[data-handle="n"] { top: 0; left: 50%; cursor: ns-resize; }
-.transform-handle[data-handle="ne"] { top: 0; left: 100%; cursor: nesw-resize; }
-.transform-handle[data-handle="e"] { top: 50%; left: 100%; cursor: ew-resize; }
-.transform-handle[data-handle="se"] { top: 100%; left: 100%; cursor: nwse-resize; }
-.transform-handle[data-handle="s"] { top: 100%; left: 50%; cursor: ns-resize; }
-.transform-handle[data-handle="sw"] { top: 100%; left: 0; cursor: nesw-resize; }
-.transform-handle[data-handle="w"] { top: 50%; left: 0; cursor: ew-resize; }
-
-.transform-handle[data-handle="rotate"] {
-  top: -25px;
-  left: 50%;
-  border-radius: 50%;
-  cursor: grab;
-}
-
-.transform-handle[data-handle="rotate"]::after {
-  position: absolute;
-  top: 8px;
-  left: 3px;
-  width: 1px;
-  height: 16px;
-  background: #1d4ed8;
-  content: "";
 }
 
 #audioVisualizer {
@@ -481,10 +399,7 @@ input[type="number"] {
 .community-view #delFrameBtn,
 .community-view #audioUploadBtn,
 .community-view #audioInput,
-.community-view #audioFileName,
-.community-view .layers-panel,
-.community-view .add-card,
-.community-view .controls label {
+.community-view #audioFileName {
   display: none !important;
 }
 
@@ -492,10 +407,6 @@ input[type="number"] {
   cursor: default;
   pointer-events: none;
   touch-action: pan-y;
-}
-
-.community-view .stage canvas {
-  pointer-events: none;
 }
 
 .editor-header {
