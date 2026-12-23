@@ -49,6 +49,36 @@ const undoStack = [];
 const redoStack = [];
 const maxHistoryEntries = 30;
 
+let layers = [{ name: "Layer 1", visible: true }];
+let activeLayer = 0;
+
+// Offscreen canvas for editing only the active layer cleanly
+const layerWorkCanvas = document.createElement("canvas");
+layerWorkCanvas.width = drawCanvas.width;
+layerWorkCanvas.height = drawCanvas.height;
+const layerWorkCtx = layerWorkCanvas.getContext("2d", { willReadFrequently: true });
+layerWorkCtx.lineCap = "round";
+layerWorkCtx.lineJoin = "round";
+
+function createFrameLayers() {
+  return layers.map(() => ctx.createImageData(drawCanvas.width, drawCanvas.height));
+}
+
+function compositeFrame(targetCtx, frameLayers, { includeHidden = false } = {}) {
+  targetCtx.save();
+  targetCtx.globalCompositeOperation = "source-over";
+  targetCtx.clearRect(0, 0, targetCtx.canvas.width, targetCtx.canvas.height);
+
+  frameLayers.forEach((imgData, idx) => {
+    if (!imgData) return;
+    if (!includeHidden && layers[idx] && !layers[idx].visible) return;
+    helperCtx.putImageData(imgData, 0, 0);
+    targetCtx.drawImage(helperCanvas, 0, 0);
+  });
+
+  targetCtx.restore();
+}
+
 function updateHistoryButtons() {
   document.getElementById("undoBtn").disabled = playTimer !== null || undoStack.length === 0;
   document.getElementById("redoBtn").disabled = playTimer !== null || redoStack.length === 0;
