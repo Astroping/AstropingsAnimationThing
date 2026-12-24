@@ -606,7 +606,8 @@ input[type="number"] {
 }
 
 
-/* Layer & Frame Grid matching costume1 (1).png */
+
+/* Layer & Frame Grid */
 .layer-timeline-bar {
   width: 100%;
   overflow-x: auto;
@@ -636,10 +637,17 @@ input[type="number"] {
   height: 76px;
   flex: 0 0 auto;
   padding: 8px 26px 8px 10px;
-  background: #a77bff;
+  background: #e4e4e7;
+  color: #111111;
   border: 3px solid #09090b;
   border-radius: 16px;
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.2s ease, color 0.2s ease;
+}
+
+body.dark-mode .layer-label-card {
+  background: #3f3f46;
+  color: #f4f4f5;
+  border-color: #09090b;
 }
 
 .layer-label-card.active {
@@ -654,7 +662,7 @@ input[type="number"] {
   background: transparent;
   border: none;
   padding: 0;
-  color: #111111;
+  color: inherit;
   font-size: 1.3rem;
   font-weight: 500;
   line-height: 1.1;
@@ -670,16 +678,24 @@ input[type="number"] {
   position: absolute;
   top: 5px;
   right: 5px;
-  background: rgba(9, 9, 11, 0.18);
-  color: #111111;
+  background: rgba(9, 9, 11, 0.16);
+  color: inherit;
   padding: 3px 5px;
   border-radius: 6px;
   font-size: 0.68rem;
   line-height: 1;
 }
 
+body.dark-mode .layer-label-vis {
+  background: rgba(244, 244, 245, 0.16);
+}
+
 .layer-label-vis:hover {
-  background: rgba(9, 9, 11, 0.32);
+  background: rgba(9, 9, 11, 0.28);
+}
+
+body.dark-mode .layer-label-vis:hover {
+  background: rgba(244, 244, 245, 0.28);
 }
 
 .layer-frame-cell {
@@ -687,18 +703,27 @@ input[type="number"] {
   height: 76px;
   flex: 0 0 auto;
   padding: 4px;
-  background: #a77bff;
+  background: #e4e4e7;
   border: 3px solid #09090b;
   border-radius: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease, background-color 0.2s ease;
+}
+
+body.dark-mode .layer-frame-cell {
+  background: #3f3f46;
+  border-color: #09090b;
 }
 
 .layer-frame-cell:hover {
-  filter: brightness(1.04);
+  filter: brightness(0.97);
+}
+
+body.dark-mode .layer-frame-cell:hover {
+  filter: brightness(1.08);
 }
 
 .layer-frame-cell.active-frame {
@@ -751,3 +776,8 @@ input[type="number"] {
 .layer-add-btn:hover:not(:disabled) {
   background: #27222e;
 }
+
+
+
+
+
