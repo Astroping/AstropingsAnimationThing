@@ -662,6 +662,53 @@ function renderLayerBar() {
   if (!layerTimelineBar) return;
   layerTimelineBar.innerHTML = "";
 
+  const stack = document.createElement("div");
+  stack.className = "layer-stack";
+
+  layers.forEach((layer, idx) => {
+    const card = document.createElement("div");
+    card.className =
+      "layer-card" +
+      (idx === activeLayer ? " active" : "") +
+      (!layer.visible ? " hidden-layer" : "");
+
+    const selectBtnChip = document.createElement("button");
+    selectBtnChip.type = "button";
+    selectBtnChip.className = "layer-card-select";
+    selectBtnChip.textContent = layer.name.toLowerCase();
+    selectBtnChip.title = `Edit ${layer.name}`;
+    selectBtnChip.onclick = () => selectLayer(idx);
+
+    const visBtn = document.createElement("button");
+    visBtn.type = "button";
+    visBtn.className = "layer-card-vis";
+    visBtn.innerHTML = layer.visible
+      ? '<i class="fa-solid fa-eye"></i>'
+      : '<i class="fa-solid fa-eye-slash"></i>';
+    visBtn.title = layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`;
+    visBtn.setAttribute("aria-label", visBtn.title);
+    visBtn.onclick = (e) => {
+      e.stopPropagation();
+      toggleLayerVisibility(idx);
+    };
+
+    card.append(selectBtnChip, visBtn);
+    stack.appendChild(card);
+  });
+
+  const addLayerBtnEl = document.createElement("button");
+  addLayerBtnEl.type = "button";
+  addLayerBtnEl.id = "addLayerBtn";
+  addLayerBtnEl.className = "layer-add-btn";
+  addLayerBtnEl.textContent = "+";
+  addLayerBtnEl.title = "Add Layer";
+  addLayerBtnEl.setAttribute("aria-label", "Add Layer");
+  addLayerBtnEl.disabled = Boolean(playTimer) || activeProjectIsCommunity;
+  addLayerBtnEl.onclick = () => addLayer();
+
+  layerTimelineBar.append(stack, addLayerBtnEl);
+}
+
   const heading = document.createElement("span");
   heading.className = "layer-bar-label";
   heading.textContent = `Layers (${layers.length})`;
