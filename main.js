@@ -658,47 +658,106 @@ function toggleLayerVisibility(index) {
   scheduleProjectSave();
 }
 
+function drawSingleLayerThumb(thumbCanvas, imgData) {
+  const tCtx = thumbCanvas.getContext("2d");
+  tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+  if (!imgData) return;
+  helperCtx.putImageData(imgData, 0, 0);
+  tCtx.drawImage(helperCanvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
+}
+
 function renderLayerBar() {
   if (!layerTimelineBar) return;
   layerTimelineBar.innerHTML = "";
 
-  const stack = document.createElement("div");
-  stack.className = "layer-stack";
+  const grid = document.createElement("div");
+  grid.className = "layer-frame-grid";
 
   const safeLayers = Array.isArray(layers) && layers.length > 0
     ? layers
     : [{ name: "Layer 1", visible: true }];
 
-  safeLayers.forEach((layer, idx) => {
-    const card = document.createElement("div");
-    card.className =
-      "layer-card" +
-      (idx === activeLayer ? " active" : "") +
+  safeLayers.forEach((layer, layerIdx) => {
+    const row = document.createElement("div");
+    row.className = "layer-grid-row";
+
+    const labelCard = document.createElement("div");
+    labelCard.className =
+      "layer-label-card" +
+      (layerIdx === activeLayer ? " active" : "") +
       (layer.visible === false ? " hidden-layer" : "");
 
     const selectBtnChip = document.createElement("button");
     selectBtnChip.type = "button";
-    selectBtnChip.className = "layer-card-select";
-    selectBtnChip.textContent = (layer.name || `Layer ${idx + 1}`).toLowerCase();
-    selectBtnChip.title = `Edit ${layer.name || `Layer ${idx + 1}`}`;
-    selectBtnChip.onclick = () => selectLayer(idx);
+    selectBtnChip.className = "layer-label-select";
+    selectBtnChip.textContent = (layer.name || `Layer ${layerIdx + 1}`).toLowerCase();
+    selectBtnChip.title = `Edit ${layer.name || `Layer ${layerIdx + 1}`}`;
+    selectBtnChip.onclick = () => selectLayer(layerIdx);
 
     const visBtn = document.createElement("button");
     visBtn.type = "button";
-    visBtn.className = "layer-card-vis";
+    visBtn.className = "layer-label-vis";
     visBtn.innerHTML = layer.visible !== false
       ? '<i class="fa-solid fa-eye"></i>'
       : '<i class="fa-solid fa-eye-slash"></i>';
-    visBtn.title = layer.visible !== false ? `Hide ${layer.name || `Layer ${idx + 1}`}` : `Show ${layer.name || `Layer ${idx + 1}`}`;
+    visBtn.title = layer.visible !== false
+      ? `Hide ${layer.name || `Layer ${layerIdx + 1}`}`
+      : `Show ${layer.name || `Layer ${layerIdx + 1}`}`;
     visBtn.setAttribute("aria-label", visBtn.title);
     visBtn.onclick = (e) => {
       e.stopPropagation();
-      toggleLayerVisibility(idx);
+      toggleLayerVisibility(layerIdx);
     };
 
-    card.append(selectBtnChip, visBtn);
-    stack.appendChild(card);
+    labelCard.append(selectBtnChip, visBtn);
+    row.appendChild(labelCard);
+
+    frames.forEach((frameLayers, frameIdx) => {
+      const normalized = ensureFrameHasAllLayers(frameLayers);
+      const cell = document.createElement("button");
+      cell.type = "button";
+      cell.className =
+        "layer-frame-cell" +
+        (frameIdx === currentFrame ? " active-frame" : "") +
+        (frameIdx === currentFrame && layerIdx === activeLayer ? " active-cell" : "");
+      cell.dataset.frameIndex = String(frameIdx);
+      cell.dataset.layerIndex = String(layerIdx);
+      cell.title = `${layer.name || `Layer ${layerIdx + 1}`} · Frame ${frameIdx + 1}`;
+
+      const thumb = document.createElement("canvas");
+      thumb.width = 104;
+      thumb.height = 62;
+      drawSingleLayerThumb(thumb, normalized[layerIdx]);
+      cell.appendChild(thumb);
+
+      cell.onclick = () => {
+        if (playTimer) return;
+        commitSelection();
+        saveCurrentFrame();
+        activeLayer = layerIdx;
+        loadFrame(frameIdx, true);
+      };
+
+      row.appendChild(cell);
+    });
+
+    if (layerIdx === safeLayers.length - 1) {
+      const addFrameCell = document.createElement("button");
+      addFrameCell.type = "button";
+      addFrameCell.className = "grid-add-frame-btn";
+      addFrameCell.textContent = "+";
+      addFrameCell.title = "Add Blank Frame";
+      addFrameCell.setAttribute("aria-label", "Add Blank Frame");
+      addFrameCell.disabled = Boolean(playTimer) || activeProjectIsCommunity;
+      addFrameCell.onclick = () => addBlankFrame();
+      row.appendChild(addFrameCell);
+    }
+
+    grid.appendChild(row);
   });
+
+  const footerRow = document.createElement("div");
+  footerRow.className = "layer-grid-footer";
 
   const addLayerChipBtn = document.createElement("button");
   addLayerChipBtn.type = "button";
@@ -710,7 +769,10 @@ function renderLayerBar() {
   addLayerChipBtn.disabled = Boolean(playTimer) || activeProjectIsCommunity;
   addLayerChipBtn.onclick = () => addLayer();
 
-  layerTimelineBar.append(stack, addLayerChipBtn);
+  footerRow.appendChild(addLayerChipBtn);
+  grid.appendChild(footerRow);
+
+  layerTimelineBar.appendChild(grid);
 }
 
 document.getElementById("addLayerBtn")?.addEventListener("click", () => addLayer());
@@ -769,11 +831,23 @@ function renderTimeline() {
 }
 
 function updateSingleThumbnail(index) {
-  if (!timelineStrip) return;
-  const card = timelineStrip.querySelector(`.frame-card[data-index="${index}"]`);
-  if (!card) return;
-  const thumb = card.querySelector("canvas");
-  drawThumbImage(thumb, frames[index]);
+  if (timelineStrip) {
+    const card = timelineStrip.querySelector(`.frame-card[data-index="${index}"]`);
+    if (card) {
+      const thumb = card.querySelector("canvas");
+      drawThumbImage(thumb, frames[index]);
+    }
+  }
+  if (layerTimelineBar && frames[index]) {
+    const normalized = ensureFrameHasAllLayers(frames[index]);
+    layerTimelineBar.querySelectorAll(`.layer-frame-cell[data-frame-index="${index}"]`).forEach((cell) => {
+      const lIdx = Number(cell.dataset.layerIndex);
+      const thumb = cell.querySelector("canvas");
+      if (thumb && Number.isFinite(lIdx)) {
+        drawSingleLayerThumb(thumb, normalized[lIdx]);
+      }
+    });
+  }
 }
 
 function drawThumbImage(thumbCanvas, frameLayers) {
