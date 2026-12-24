@@ -124,6 +124,10 @@ let selectionMode = "box"; // "box" | "lasso"
 let lassoPoints = [];
 let lassoMaskCanvas = null;
 let lassoMaskCtx = null;
+let activeHandle = null;
+let resizeStartRect = null;
+let resizeStartPos = null;
+let resizeStartLassoPoints = null;
 
 let currentMode = "mode1";
 let isDark = localStorage.getItem("theme") === "dark-mode";
@@ -532,7 +536,7 @@ function commitSelection() {
     if (baseImageData) {
       layerWorkCtx.putImageData(baseImageData, 0, 0);
     }
-    layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y);
+    layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y, selRect.w, selRect.h);
     layerWorkCtx.restore();
 
     frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
@@ -546,6 +550,10 @@ function commitSelection() {
     updateSingleThumbnail(currentFrame);
   }
   selState = "idle";
+  activeHandle = null;
+  resizeStartRect = null;
+  resizeStartPos = null;
+  resizeStartLassoPoints = null;
   lassoPoints = [];
   clearLassoOverlay();
   if (selectionBox) {
@@ -568,6 +576,23 @@ lassoBtn?.addEventListener("click", () => {
   selectionMode = "lasso";
   setTool("lasso");
   if (brushCursor && !activeProjectIsCommunity) updateBrushCursor();
+});
+
+selectionBox?.addEventListener("pointerdown", (e) => {
+  const handleEl = e.target.closest(".transform-handle");
+  if (!handleEl || selState !== "selected" || playTimer || activeProjectIsCommunity) return;
+  e.preventDefault();
+  e.stopPropagation();
+
+  activeHandle = handleEl.dataset.handle;
+  resizeStartRect = { ...selRect };
+  resizeStartPos = getCanvasCoords(e);
+  resizeStartLassoPoints = lassoPoints.length >= 3 ? lassoPoints.map((pt) => ({ ...pt })) : null;
+  selState = "resizing";
+  if (!selectionHistoryRecorded) {
+    recordHistory();
+    selectionHistoryRecorded = true;
+  }
 });
 
 drawCanvas.addEventListener("pointerdown", (e) => {
@@ -624,6 +649,60 @@ window.addEventListener("pointermove", (e) => {
       selRect.h = Math.abs(pos.y - dragStart.y);
       updateBoxUI();
     }
+  } else if (selState === "resizing" && activeHandle && resizeStartRect && resizeStartPos) {
+    const dx = pos.x - resizeStartPos.x;
+    const dy = pos.y - resizeStartPos.y;
+    const minSize = 6;
+
+    let { x, y, w, h } = resizeStartRect;
+    if (activeHandle.includes("e")) w = Math.max(minSize, resizeStartRect.w + dx);
+    if (activeHandle.includes("s")) h = Math.max(minSize, resizeStartRect.h + dy);
+    if (activeHandle.includes("w")) {
+      const nextW = Math.max(minSize, resizeStartRect.w - dx);
+      x = resizeStartRect.x + (resizeStartRect.w - nextW);
+      w = nextW;
+    }
+    if (activeHandle.includes("n")) {
+      const nextH = Math.max(minSize, resizeStartRect.h - dy);
+      y = resizeStartRect.y + (resizeStartRect.h - nextH);
+      h = nextH;
+    }
+
+    selRect = { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+    updateBoxUI();
+
+    if (selectionMode === "lasso" && resizeStartLassoPoints && resizeStartRect.w > 0 && resizeStartRect.h > 0) {
+      lassoPoints = resizeStartLassoPoints.map((pt) => ({
+        x: selRect.x + ((pt.x - resizeStartRect.x) / resizeStartRect.w) * selRect.w,
+        y: selRect.y + ((pt.y - resizeStartRect.y) / resizeStartRect.h) * selRect.h
+      }));
+      drawLassoPathOverlay(lassoPoints, true);
+    }
+
+    layerWorkCtx.save();
+    layerWorkCtx.globalCompositeOperation = "source-over";
+    if (baseImageData) {
+      layerWorkCtx.putImageData(baseImageData, 0, 0);
+    }
+    layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y, selRect.w, selRect.h);
+    layerWorkCtx.restore();
+
+    compositeActiveCanvasWithWork(currentFrame);
+  } else if (selState === "resizing") {
+    activeHandle = null;
+    resizeStartRect = null;
+    resizeStartPos = null;
+    resizeStartLassoPoints = null;
+    selState = "selected";
+    frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
+    frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(
+      0,
+      0,
+      layerWorkCanvas.width,
+      layerWorkCanvas.height
+    );
+    saveCurrentFrame();
+    updateSingleThumbnail(currentFrame);
   } else if (selState === "moving") {
     if (!selectionHistoryRecorded) {
       recordHistory();
@@ -645,7 +724,7 @@ window.addEventListener("pointermove", (e) => {
     if (baseImageData) {
       layerWorkCtx.putImageData(baseImageData, 0, 0);
     }
-    layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y);
+    layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y, selRect.w, selRect.h);
     layerWorkCtx.restore();
 
     compositeActiveCanvasWithWork(currentFrame);
@@ -1819,8 +1898,87 @@ async function parseProjectFile(file) {
   return { fps, layers: parsedLayers, frames: loadedFrames, audioFile };
 }
 
+const importMenuDialog = document.getElementById("importMenuDialog");
+const closeImportMenuBtn = document.getElementById("closeImportMenuBtn");
+const importProjectChoiceBtn = document.getElementById("importProjectChoiceBtn");
+const importImageChoiceBtn = document.getElementById("importImageChoiceBtn");
+const imageImportInput = document.getElementById("imageImportInput");
+
 importProjectBtn?.addEventListener("click", () => {
+  if (playTimer || activeProjectIsCommunity) return;
+  if (importMenuDialog) {
+    importMenuDialog.showModal();
+  } else if (projectInput) {
+    projectInput.click();
+  }
+});
+
+closeImportMenuBtn?.addEventListener("click", () => {
+  importMenuDialog?.close();
+});
+
+importProjectChoiceBtn?.addEventListener("click", () => {
+  importMenuDialog?.close();
   if (!playTimer && projectInput) projectInput.click();
+});
+
+importImageChoiceBtn?.addEventListener("click", () => {
+  importMenuDialog?.close();
+  if (!playTimer && !activeProjectIsCommunity && imageImportInput) imageImportInput.click();
+});
+
+imageImportInput?.addEventListener("change", async () => {
+  const file = imageImportInput.files?.[0];
+  imageImportInput.value = "";
+  if (!file || playTimer || activeProjectIsCommunity) return;
+
+  try {
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      img.src = objectUrl;
+      await img.decode();
+
+      commitSelection();
+      recordHistory();
+      renderActiveLayerWorkCanvas(currentFrame, activeLayer);
+
+      // Fit image inside the canvas while preserving aspect ratio
+      const scale = Math.min(1, drawCanvas.width / img.naturalWidth, drawCanvas.height / img.naturalHeight);
+      const drawW = Math.round(img.naturalWidth * scale);
+      const drawH = Math.round(img.naturalHeight * scale);
+      const drawX = Math.round((drawCanvas.width - drawW) / 2);
+      const drawY = Math.round((drawCanvas.height - drawH) / 2);
+
+      // Place imported image as a floating, free-transformable selection on the active layer
+      floatCanvas.width = drawW;
+      floatCanvas.height = drawH;
+      floatCtx.clearRect(0, 0, drawW, drawH);
+      floatCtx.drawImage(img, 0, 0, drawW, drawH);
+
+      baseImageData = layerWorkCtx.getImageData(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
+      layerWorkCtx.save();
+      layerWorkCtx.globalCompositeOperation = "source-over";
+      layerWorkCtx.drawImage(floatCanvas, drawX, drawY, drawW, drawH);
+      layerWorkCtx.restore();
+      compositeActiveCanvasWithWork(currentFrame);
+
+      selectionMode = "box";
+      setTool("select");
+      selRect = { x: drawX, y: drawY, w: drawW, h: drawH };
+      updateBoxUI();
+      if (selectionBox) {
+        selectionBox.hidden = false;
+        selectionBox.classList.add("ready-to-move");
+      }
+      selState = "selected";
+      selectionHistoryRecorded = true;
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } catch (error) {
+    alert(`Could not import image: ${error.message}`);
+  }
 });
 
 projectInput?.addEventListener("change", async () => {
