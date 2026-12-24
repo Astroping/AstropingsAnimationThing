@@ -665,27 +665,31 @@ function renderLayerBar() {
   const stack = document.createElement("div");
   stack.className = "layer-stack";
 
-  layers.forEach((layer, idx) => {
+  const safeLayers = Array.isArray(layers) && layers.length > 0
+    ? layers
+    : [{ name: "Layer 1", visible: true }];
+
+  safeLayers.forEach((layer, idx) => {
     const card = document.createElement("div");
     card.className =
       "layer-card" +
       (idx === activeLayer ? " active" : "") +
-      (!layer.visible ? " hidden-layer" : "");
+      (layer.visible === false ? " hidden-layer" : "");
 
     const selectBtnChip = document.createElement("button");
     selectBtnChip.type = "button";
     selectBtnChip.className = "layer-card-select";
-    selectBtnChip.textContent = layer.name.toLowerCase();
-    selectBtnChip.title = `Edit ${layer.name}`;
+    selectBtnChip.textContent = (layer.name || `Layer ${idx + 1}`).toLowerCase();
+    selectBtnChip.title = `Edit ${layer.name || `Layer ${idx + 1}`}`;
     selectBtnChip.onclick = () => selectLayer(idx);
 
     const visBtn = document.createElement("button");
     visBtn.type = "button";
     visBtn.className = "layer-card-vis";
-    visBtn.innerHTML = layer.visible
+    visBtn.innerHTML = layer.visible !== false
       ? '<i class="fa-solid fa-eye"></i>'
       : '<i class="fa-solid fa-eye-slash"></i>';
-    visBtn.title = layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`;
+    visBtn.title = layer.visible !== false ? `Hide ${layer.name || `Layer ${idx + 1}`}` : `Show ${layer.name || `Layer ${idx + 1}`}`;
     visBtn.setAttribute("aria-label", visBtn.title);
     visBtn.onclick = (e) => {
       e.stopPropagation();
@@ -696,56 +700,17 @@ function renderLayerBar() {
     stack.appendChild(card);
   });
 
-  const addLayerBtnEl = document.createElement("button");
-  addLayerBtnEl.type = "button";
-  addLayerBtnEl.id = "addLayerBtn";
-  addLayerBtnEl.className = "layer-add-btn";
-  addLayerBtnEl.textContent = "+";
-  addLayerBtnEl.title = "Add Layer";
-  addLayerBtnEl.setAttribute("aria-label", "Add Layer");
-  addLayerBtnEl.disabled = Boolean(playTimer) || activeProjectIsCommunity;
-  addLayerBtnEl.onclick = () => addLayer();
-
-  layerTimelineBar.append(stack, addLayerBtnEl);
-}
-
-  const heading = document.createElement("span");
-  heading.className = "layer-bar-label";
-  heading.textContent = `Layers (${layers.length})`;
-  layerTimelineBar.appendChild(heading);
-
-  layers.forEach((layer, idx) => {
-    const item = document.createElement("div");
-    item.className = "timeline-layer-chip" + (idx === activeLayer ? " active" : "");
-
-    const selectBtnChip = document.createElement("button");
-    selectBtnChip.type = "button";
-    selectBtnChip.className = "timeline-layer-select";
-    selectBtnChip.textContent = layer.name;
-    selectBtnChip.title = `Edit ${layer.name}`;
-    selectBtnChip.onclick = () => selectLayer(idx);
-
-    const visBtn = document.createElement("button");
-    visBtn.type = "button";
-    visBtn.className = "timeline-layer-vis";
-    visBtn.textContent = layer.visible ? "👁" : "🚫";
-    visBtn.title = layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`;
-    visBtn.onclick = (e) => {
-      e.stopPropagation();
-      toggleLayerVisibility(idx);
-    };
-
-    item.append(selectBtnChip, visBtn);
-    layerTimelineBar.appendChild(item);
-  });
-
   const addLayerChipBtn = document.createElement("button");
   addLayerChipBtn.type = "button";
-  addLayerChipBtn.className = "timeline-add-layer-btn";
-  addLayerChipBtn.textContent = "+ Add Layer";
+  addLayerChipBtn.id = "addLayerBtn";
+  addLayerChipBtn.className = "layer-add-btn";
+  addLayerChipBtn.textContent = "+";
+  addLayerChipBtn.title = "Add Layer";
+  addLayerChipBtn.setAttribute("aria-label", "Add Layer");
   addLayerChipBtn.disabled = Boolean(playTimer) || activeProjectIsCommunity;
   addLayerChipBtn.onclick = () => addLayer();
-  layerTimelineBar.appendChild(addLayerChipBtn);
+
+  layerTimelineBar.append(stack, addLayerChipBtn);
 }
 
 document.getElementById("addLayerBtn")?.addEventListener("click", () => addLayer());
@@ -1463,59 +1428,63 @@ exportProjectBtn?.addEventListener("click", async () => {
 
 function decodeProjectAudio(audio) {
   if (audio === null || audio === undefined) return null;
-  if (!audio || typeof audio.name !== "string" || !audio.name ||
-      typeof audio.data !== "string" ||
-      !/^data:(?:audio\/[a-zA-Z0-9.+-]+|application\/octet-stream);base64,[A-Za-z0-9+/]*={0,2}$/.test(audio.data)) {
-    throw new Error("The project contains invalid audio data.");
+  if (!audio || typeof audio.data !== "string") return null;
+  const match = /^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(audio.data);
+  if (!match) return null;
+  try {
+    const mimeType = match[1] || "audio/mpeg";
+    const binary = atob(match[2].replace(/\s+/g, ""));
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    const safeName = typeof audio.name === "string" && audio.name.trim() ? audio.name : "audio";
+    return new File([bytes], safeName, { type: mimeType });
+  } catch {
+    return null;
   }
-
-  const [header, encoded] = audio.data.split(",", 2);
-  const mimeType = header.slice(5, header.indexOf(";"));
-  const binary = atob(encoded);
-  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-  return new File([bytes], audio.name, { type: mimeType });
 }
 
 async function decodeProjectFrame(dataUrl) {
-  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/png;base64,")) {
-    throw new Error("The project contains an invalid frame.");
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) {
+    return blankImageData();
   }
 
-  const image = new Image();
-  image.src = dataUrl;
-  await image.decode();
-  if (image.width !== drawCanvas.width || image.height !== drawCanvas.height) {
-    throw new Error("The project frame dimensions do not match this canvas.");
-  }
+  try {
+    const image = new Image();
+    image.src = dataUrl;
+    await image.decode();
 
-  const frameCanvas = document.createElement("canvas");
-  frameCanvas.width = drawCanvas.width;
-  frameCanvas.height = drawCanvas.height;
-  const frameCtx = frameCanvas.getContext("2d", { willReadFrequently: true });
-  frameCtx.drawImage(image, 0, 0);
-  return frameCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+    const frameCanvas = document.createElement("canvas");
+    frameCanvas.width = drawCanvas.width;
+    frameCanvas.height = drawCanvas.height;
+    const frameCtx = frameCanvas.getContext("2d", { willReadFrequently: true });
+    frameCtx.drawImage(image, 0, 0, drawCanvas.width, drawCanvas.height);
+    return frameCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+  } catch {
+    return blankImageData();
+  }
 }
 
 async function parseProjectFile(file) {
-  const project = JSON.parse(await file.text());
-  if (!project || project.format !== "astroproj" || project.version !== 1) {
+  const rawText = typeof file === "string" ? file : await file.text();
+  const project = JSON.parse(rawText);
+  if (!project || typeof project !== "object") {
+    throw new Error("This project file could not be read.");
+  }
+  if (project.format && project.format !== "astroproj") {
     throw new Error("This is not a supported .astroproj file.");
   }
-  if (project.width !== drawCanvas.width || project.height !== drawCanvas.height) {
-    throw new Error("This project uses canvas dimensions that are not supported.");
-  }
-  if (!Number.isFinite(project.fps) || project.fps < 1 || project.fps > 60) {
-    throw new Error("The project contains an invalid frame rate.");
-  }
-  if (!Array.isArray(project.frames) || project.frames.length === 0) {
-    throw new Error("The project does not contain any frames.");
-  }
+
+  const rawFps = Number(project.fps);
+  const fps = Number.isFinite(rawFps) && rawFps >= 1 && rawFps <= 60 ? rawFps : 12;
+
+  const rawFrames = Array.isArray(project.frames) && project.frames.length > 0
+    ? project.frames
+    : [blankImageData()];
 
   const audioFile = decodeProjectAudio(project.audio);
   const parsedLayers = cloneLayers(project.layers);
 
   let loadedFrames;
-  if (Array.isArray(project.layerFrames) && project.layerFrames.length === project.frames.length) {
+  if (Array.isArray(project.layerFrames) && project.layerFrames.length === rawFrames.length) {
     loadedFrames = await Promise.all(
       project.layerFrames.map(async (layerUrls) => {
         const imgs = await Promise.all(
@@ -1528,7 +1497,7 @@ async function parseProjectFile(file) {
       })
     );
   } else {
-    const flatFrames = await Promise.all(project.frames.map(decodeProjectFrame));
+    const flatFrames = await Promise.all(rawFrames.map(decodeProjectFrame));
     loadedFrames = flatFrames.map((imgData) => {
       const frameLayers = parsedLayers.map(() => blankImageData());
       frameLayers[0] = imgData;
@@ -1536,7 +1505,7 @@ async function parseProjectFile(file) {
     });
   }
 
-  return { fps: project.fps, layers: parsedLayers, frames: loadedFrames, audioFile };
+  return { fps, layers: parsedLayers, frames: loadedFrames, audioFile };
 }
 
 importProjectBtn?.addEventListener("click", () => {
@@ -1960,9 +1929,14 @@ async function openStoredProject(id) {
   try {
     const record = await getStoredProject(id);
     if (!record) throw new Error("This project no longer exists in local storage.");
-    const file = new File([record.data], `${record.name}.astroproj`, { type: "application/json" });
+    const payload = typeof record.data === "string"
+      ? record.data
+      : (record.data instanceof Blob ? await record.data.text() : JSON.stringify(record.data));
+    const projectName = record.name || record.title || "Untitled project";
+    const file = new File([payload], `${projectName}.astroproj`, { type: "application/json" });
     const project = await parseProjectFile(file);
-    await loadProjectIntoEditor(project, record.id, record.name);
+    await loadProjectIntoEditor(project, record.id, projectName);
+    setHomeStatus(libraryStatus, "");
   } catch (error) {
     setHomeStatus(libraryStatus, `Could not open project: ${error.message}`, true);
   }
