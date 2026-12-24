@@ -108,7 +108,7 @@ input[type="number"] {
 .stage canvas {
   position: absolute; top: 0; left: 0; width: 100%; height: 100%;
   touch-action: none;
-  cursor: crosshair;  /* Default cursor for drawing */
+  cursor: none;
 }
 #onionCanvas { opacity: 0.25; pointer-events: none; }
 
@@ -177,7 +177,9 @@ input[type="number"] {
 .context-menu button { text-align: left; background: transparent; width: 140px; }
 .context-menu button:hover { background: var(--button-color-dark); }
 
-#drawCanvas {
+#drawCanvas,
+#onionCanvas,
+#lassoCanvas {
   cursor: none;
 }
 
