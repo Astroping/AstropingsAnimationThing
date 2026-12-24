@@ -743,7 +743,7 @@ body.dark-mode .layer-label-vis:hover {
   height: 76px;
   flex: 0 0 auto;
   padding: 4px;
-  background: #e4e4e7;
+  background: #ffffff;
   border: none;
   outline: none;
   box-shadow: none;
@@ -756,7 +756,7 @@ body.dark-mode .layer-label-vis:hover {
 }
 
 body.dark-mode .layer-frame-cell {
-  background: #3f3f46;
+  background: #ffffff;
 }
 
 .layer-frame-cell:hover {
