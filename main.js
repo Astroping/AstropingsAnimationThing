@@ -14,6 +14,9 @@ const brushCursor = document.getElementById("brushCursor");
 const brushSizeInput = document.getElementById("brushSize");
 const selectionBox = document.getElementById("selectionBox");
 const selectBtn = document.getElementById("selectBtn");
+const lassoBtn = document.getElementById("lassoBtn");
+const lassoCanvas = document.getElementById("lassoCanvas");
+const lassoCtx = lassoCanvas ? lassoCanvas.getContext("2d") : null;
 
 const settingsBtn = document.getElementById("settingsBtn");
 const settingsDiv = document.getElementById("settings-header");
@@ -117,6 +120,10 @@ let selRect = { x: 0, y: 0, w: 0, h: 0 };
 let dragStart = { x: 0, y: 0 };
 let baseImageData = null; // Stores active layer state behind the floating selection
 let selectionHistoryRecorded = false;
+let selectionMode = "box"; // "box" | "lasso"
+let lassoPoints = [];
+let lassoMaskCanvas = null;
+let lassoMaskCtx = null;
 
 let currentMode = "mode1";
 let isDark = localStorage.getItem("theme") === "dark-mode";
@@ -390,7 +397,7 @@ function getCanvasCoords(e) {
 }
 
 drawCanvas.addEventListener("pointerdown", (e) => {
-  if (playTimer || tool === "select" || activeProjectIsCommunity) return;
+  if (playTimer || tool === "select" || tool === "lasso" || activeProjectIsCommunity) return;
   if (!layers[activeLayer]?.visible) return;
 
   recordHistory();
@@ -415,7 +422,7 @@ drawCanvas.addEventListener("pointerdown", (e) => {
 });
 
 drawCanvas.addEventListener("pointermove", (e) => {
-  if (!isDrawing || tool === "select") return;
+  if (!isDrawing || tool === "select" || tool === "lasso") return;
 
   const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
   for (const ev of events) {
@@ -478,7 +485,35 @@ function renderSmoothStroke() {
   compositeActiveCanvasWithWork(currentFrame);
 }
 
-// --- Selection Tool (operates on the active layer) ---
+// --- Selection Tool (Box & Lasso on the active layer) ---
+function clearLassoOverlay() {
+  if (!lassoCtx || !lassoCanvas) return;
+  lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+}
+
+function drawLassoPathOverlay(pointsList, closed = false) {
+  if (!lassoCtx || !lassoCanvas) return;
+  clearLassoOverlay();
+  if (!Array.isArray(pointsList) || pointsList.length === 0) return;
+
+  lassoCtx.save();
+  lassoCtx.beginPath();
+  lassoCtx.moveTo(pointsList[0].x, pointsList[0].y);
+  for (let i = 1; i < pointsList.length; i++) {
+    lassoCtx.lineTo(pointsList[i].x, pointsList[i].y);
+  }
+  if (closed) {
+    lassoCtx.closePath();
+    lassoCtx.fillStyle = "rgba(59, 130, 246, 0.14)";
+    lassoCtx.fill();
+  }
+  lassoCtx.lineWidth = 2;
+  lassoCtx.setLineDash([6, 4]);
+  lassoCtx.strokeStyle = "#2563eb";
+  lassoCtx.stroke();
+  lassoCtx.restore();
+}
+
 function updateBoxUI() {
   if (!selectionBox) return;
   const rect = drawCanvas.getBoundingClientRect();
@@ -511,6 +546,8 @@ function commitSelection() {
     updateSingleThumbnail(currentFrame);
   }
   selState = "idle";
+  lassoPoints = [];
+  clearLassoOverlay();
   if (selectionBox) {
     selectionBox.hidden = true;
     selectionBox.classList.remove("ready-to-move");
@@ -521,12 +558,20 @@ function commitSelection() {
 
 selectBtn?.addEventListener("click", () => {
   commitSelection();
+  selectionMode = "box";
   setTool("select");
-  if (brushCursor) brushCursor.hidden = true;
+  if (brushCursor && !activeProjectIsCommunity) updateBrushCursor();
+});
+
+lassoBtn?.addEventListener("click", () => {
+  commitSelection();
+  selectionMode = "lasso";
+  setTool("lasso");
+  if (brushCursor && !activeProjectIsCommunity) updateBrushCursor();
 });
 
 drawCanvas.addEventListener("pointerdown", (e) => {
-  if (tool !== "select" || playTimer || activeProjectIsCommunity) return;
+  if ((tool !== "select" && tool !== "lasso") || playTimer || activeProjectIsCommunity) return;
   if (!layers[activeLayer]?.visible) return;
   const pos = getCanvasCoords(e);
 
@@ -539,35 +584,61 @@ drawCanvas.addEventListener("pointerdown", (e) => {
     selState = "moving";
     selectionHistoryRecorded = true;
     dragStart = { x: pos.x - selRect.x, y: pos.y - selRect.y };
+    if (selectionMode === "lasso" && lassoPoints.length >= 3) {
+      clearLassoOverlay();
+    }
     return;
   }
 
   commitSelection();
-  selState = "selecting";
-  dragStart = pos;
-  selRect = { x: pos.x, y: pos.y, w: 0, h: 0 };
-  updateBoxUI();
-  if (selectionBox) selectionBox.hidden = false;
+  if (tool === "lasso") {
+    selectionMode = "lasso";
+    selState = "selecting";
+    lassoPoints = [pos];
+    drawLassoPathOverlay(lassoPoints, false);
+  } else {
+    selectionMode = "box";
+    selState = "selecting";
+    dragStart = pos;
+    selRect = { x: pos.x, y: pos.y, w: 0, h: 0 };
+    updateBoxUI();
+    if (selectionBox) selectionBox.hidden = false;
+  }
 });
 
 window.addEventListener("pointermove", (e) => {
-  if (tool !== "select") return;
+  if (tool !== "select" && tool !== "lasso") return;
   const pos = getCanvasCoords(e);
 
   if (selState === "selecting") {
-    selRect.x = Math.min(dragStart.x, pos.x);
-    selRect.y = Math.min(dragStart.y, pos.y);
-    selRect.w = Math.abs(pos.x - dragStart.x);
-    selRect.h = Math.abs(pos.y - dragStart.y);
-    updateBoxUI();
+    if (selectionMode === "lasso") {
+      const last = lassoPoints[lassoPoints.length - 1];
+      if (!last || Math.hypot(pos.x - last.x, pos.y - last.y) >= 2) {
+        lassoPoints.push(pos);
+        drawLassoPathOverlay(lassoPoints, false);
+      }
+    } else {
+      selRect.x = Math.min(dragStart.x, pos.x);
+      selRect.y = Math.min(dragStart.y, pos.y);
+      selRect.w = Math.abs(pos.x - dragStart.x);
+      selRect.h = Math.abs(pos.y - dragStart.y);
+      updateBoxUI();
+    }
   } else if (selState === "moving") {
     if (!selectionHistoryRecorded) {
       recordHistory();
       selectionHistoryRecorded = true;
     }
+    const dx = pos.x - dragStart.x - selRect.x;
+    const dy = pos.y - dragStart.y - selRect.y;
     selRect.x = pos.x - dragStart.x;
     selRect.y = pos.y - dragStart.y;
     updateBoxUI();
+
+    if (selectionMode === "lasso" && lassoPoints.length >= 3) {
+      lassoPoints = lassoPoints.map((pt) => ({ x: pt.x + dx, y: pt.y + dy }));
+      drawLassoPathOverlay(lassoPoints, true);
+    }
 
     layerWorkCtx.save();
     layerWorkCtx.globalCompositeOperation = "source-over";
@@ -582,9 +653,92 @@ window.addEventListener("pointermove", (e) => {
 });
 
 window.addEventListener("pointerup", () => {
-  if (tool !== "select") return;
+  if (tool !== "select" && tool !== "lasso") return;
 
   if (selState === "selecting") {
+    if (selectionMode === "lasso") {
+      if (lassoPoints.length < 3) {
+        commitSelection();
+        return;
+      }
+
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const pt of lassoPoints) {
+        if (pt.x < minX) minX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+
+      const x0 = Math.max(0, Math.floor(minX));
+      const y0 = Math.max(0, Math.floor(minY));
+      const x1 = Math.min(layerWorkCanvas.width, Math.ceil(maxX));
+      const y1 = Math.min(layerWorkCanvas.height, Math.ceil(maxY));
+      const w = x1 - x0;
+      const h = y1 - y0;
+
+      if (w < 3 || h < 3) {
+        commitSelection();
+        return;
+      }
+
+      renderActiveLayerWorkCanvas(currentFrame, activeLayer);
+
+      if (!lassoMaskCanvas) {
+        lassoMaskCanvas = document.createElement("canvas");
+        lassoMaskCtx = lassoMaskCanvas.getContext("2d");
+      }
+      lassoMaskCanvas.width = layerWorkCanvas.width;
+      lassoMaskCanvas.height = layerWorkCanvas.height;
+      lassoMaskCtx.clearRect(0, 0, lassoMaskCanvas.width, lassoMaskCanvas.height);
+      lassoMaskCtx.save();
+      lassoMaskCtx.beginPath();
+      lassoMaskCtx.moveTo(lassoPoints[0].x, lassoPoints[0].y);
+      for (let i = 1; i < lassoPoints.length; i++) {
+        lassoMaskCtx.lineTo(lassoPoints[i].x, lassoPoints[i].y);
+      }
+      lassoMaskCtx.closePath();
+      lassoMaskCtx.fillStyle = "#000000";
+      lassoMaskCtx.fill();
+      lassoMaskCtx.restore();
+
+      const tempClipCanvas = document.createElement("canvas");
+      tempClipCanvas.width = layerWorkCanvas.width;
+      tempClipCanvas.height = layerWorkCanvas.height;
+      const tempClipCtx = tempClipCanvas.getContext("2d");
+      tempClipCtx.drawImage(layerWorkCanvas, 0, 0);
+      tempClipCtx.globalCompositeOperation = "destination-in";
+      tempClipCtx.drawImage(lassoMaskCanvas, 0, 0);
+
+      floatCanvas.width = w;
+      floatCanvas.height = h;
+      floatCtx.clearRect(0, 0, w, h);
+      floatCtx.drawImage(tempClipCanvas, x0, y0, w, h, 0, 0, w, h);
+
+      // Erase clipped lasso region from active layer so it can be moved cleanly
+      layerWorkCtx.save();
+      layerWorkCtx.globalCompositeOperation = "destination-out";
+      layerWorkCtx.drawImage(lassoMaskCanvas, 0, 0);
+      layerWorkCtx.restore();
+      baseImageData = layerWorkCtx.getImageData(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
+
+      layerWorkCtx.save();
+      layerWorkCtx.globalCompositeOperation = "source-over";
+      layerWorkCtx.drawImage(floatCanvas, x0, y0);
+      layerWorkCtx.restore();
+      compositeActiveCanvasWithWork(currentFrame);
+
+      selRect = { x: x0, y: y0, w, h };
+      updateBoxUI();
+      if (selectionBox) {
+        selectionBox.hidden = false;
+        selectionBox.classList.add("ready-to-move");
+      }
+      drawLassoPathOverlay(lassoPoints, true);
+      selState = "selected";
+      return;
+    }
+
     if (selRect.w < 3 || selRect.h < 3) {
       commitSelection();
       return;
@@ -979,6 +1133,7 @@ function setTool(selected) {
   document.getElementById("penBtn")?.classList.toggle("active", tool === "pen");
   document.getElementById("eraserBtn")?.classList.toggle("active", tool === "eraser");
   selectBtn?.classList.toggle("active", tool === "select");
+  lassoBtn?.classList.toggle("active", tool === "lasso");
 }
 
 function addBlankFrame() {
@@ -1117,14 +1272,15 @@ updateHistoryButtons();
 // --- 5. Brush Cursor Ring ---
 function updateBrushCursor(e) {
   if (!brushCursor || !brushSizeInput) return;
-  if (playTimer || tool === "select" || activeProjectIsCommunity) {
+  if (playTimer || activeProjectIsCommunity) {
     brushCursor.hidden = true;
     return;
   }
 
   const rect = drawCanvas.getBoundingClientRect();
   const scale = rect.width / drawCanvas.width;
-  const diameter = Math.max(2, Number(brushSizeInput.value) * scale);
+  const isToolSelection = tool === "select" || tool === "lasso";
+  const diameter = isToolSelection ? 18 : Math.max(2, Number(brushSizeInput.value) * scale);
 
   brushCursor.style.width = `${diameter}px`;
   brushCursor.style.height = `${diameter}px`;
@@ -1143,7 +1299,7 @@ function updateBrushCursor(e) {
 drawCanvas.addEventListener("pointerenter", updateBrushCursor);
 drawCanvas.addEventListener("pointermove", updateBrushCursor);
 drawCanvas.addEventListener("pointerleave", () => {
-  if (brushCursor) brushCursor.hidden = true;
+  if (brushCursor && !activeProjectIsCommunity) updateBrushCursor();
 });
 
 brushSizeInput?.addEventListener("input", () => {
@@ -2031,7 +2187,7 @@ function showProjectEditor() {
   const renameBtn = document.getElementById("renameActiveProjectBtn");
   if (renameBtn) renameBtn.hidden = activeProjectIsCommunity;
   drawCanvas.style.pointerEvents = activeProjectIsCommunity ? "none" : "";
-  drawCanvas.style.cursor = activeProjectIsCommunity ? "default" : "crosshair";
+  drawCanvas.style.cursor = activeProjectIsCommunity ? "default" : "none";
   if (projectSaveStatus) {
     projectSaveStatus.textContent = activeProjectIsCommunity
       ? "Community project · View only"
