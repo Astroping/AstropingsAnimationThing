@@ -75,6 +75,7 @@ if (!layerTimelineBar && timelineStrip?.parentElement) {
 // App State
 let layers = [{ name: "Layer 1", visible: true }];
 let activeLayer = 0;
+let renamingLayerIndex = null;
 
 // Each entry in `frames` is an array of ImageData objects (one per layer)
 let frames = [];
@@ -666,6 +667,45 @@ function drawSingleLayerThumb(thumbCanvas, imgData) {
   tCtx.drawImage(helperCanvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
 }
 
+function startRenameLayer(index) {
+  if (playTimer || activeProjectIsCommunity || index < 0 || index >= layers.length) return;
+  commitSelection();
+  saveCurrentFrame();
+  renamingLayerIndex = index;
+  renderLayerBar();
+  const input = layerTimelineBar?.querySelector(`.layer-rename-input[data-layer-index="${index}"]`);
+  if (input) {
+    input.focus();
+    input.select();
+  }
+}
+
+function finishRenameLayer(index, nextValue, commit = true) {
+  if (renamingLayerIndex !== index) return;
+  renamingLayerIndex = null;
+  if (commit && index >= 0 && index < layers.length) {
+    const trimmed = String(nextValue ?? "").trim();
+    if (trimmed && trimmed !== layers[index].name) {
+      recordHistory();
+      layers[index].name = trimmed;
+      scheduleProjectSave();
+    }
+  }
+  renderLayerBar();
+}
+
+function renameLayer(index) {
+  startRenameLayer(index);
+}
+
+function drawSingleLayerThumb(thumbCanvas, imgData) {
+  const tCtx = thumbCanvas.getContext("2d");
+  tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+  if (!imgData) return;
+  helperCtx.putImageData(imgData, 0, 0);
+  tCtx.drawImage(helperCanvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
+}
+
 function renderLayerBar() {
   if (!layerTimelineBar) return;
   layerTimelineBar.innerHTML = "";
@@ -687,12 +727,53 @@ function renderLayerBar() {
       (layerIdx === activeLayer ? " active" : "") +
       (layer.visible === false ? " hidden-layer" : "");
 
-    const selectBtnChip = document.createElement("button");
-    selectBtnChip.type = "button";
-    selectBtnChip.className = "layer-label-select";
-    selectBtnChip.textContent = (layer.name || `Layer ${layerIdx + 1}`).toLowerCase();
-    selectBtnChip.title = `Edit ${layer.name || `Layer ${layerIdx + 1}`}`;
-    selectBtnChip.onclick = () => selectLayer(layerIdx);
+    if (renamingLayerIndex === layerIdx) {
+      const renameInput = document.createElement("input");
+      renameInput.type = "text";
+      renameInput.className = "layer-rename-input";
+      renameInput.dataset.layerIndex = String(layerIdx);
+      renameInput.value = layer.name || `Layer ${layerIdx + 1}`;
+      renameInput.maxLength = 32;
+      renameInput.setAttribute("aria-label", `Rename ${layer.name || `Layer ${layerIdx + 1}`}`);
+      renameInput.onkeydown = (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          finishRenameLayer(layerIdx, renameInput.value, true);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          finishRenameLayer(layerIdx, renameInput.value, false);
+        }
+      };
+      renameInput.onblur = () => {
+        finishRenameLayer(layerIdx, renameInput.value, true);
+      };
+      labelCard.appendChild(renameInput);
+    } else {
+      const selectBtnChip = document.createElement("button");
+      selectBtnChip.type = "button";
+      selectBtnChip.className = "layer-label-select";
+      selectBtnChip.textContent = (layer.name || `Layer ${layerIdx + 1}`).toLowerCase();
+      selectBtnChip.title = `Select ${layer.name || `Layer ${layerIdx + 1}`} (double-click to rename)`;
+      selectBtnChip.onclick = () => selectLayer(layerIdx);
+      selectBtnChip.ondblclick = (e) => {
+        e.stopPropagation();
+        startRenameLayer(layerIdx);
+      };
+      labelCard.appendChild(selectBtnChip);
+    }
+
+    const renameBtn = document.createElement("button");
+    renameBtn.type = "button";
+    renameBtn.className = "layer-label-rename";
+    renameBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+    renameBtn.title = `Rename ${layer.name || `Layer ${layerIdx + 1}`}`;
+    renameBtn.setAttribute("aria-label", renameBtn.title);
+    renameBtn.disabled = Boolean(playTimer) || activeProjectIsCommunity;
+    renameBtn.onclick = (e) => {
+      e.stopPropagation();
+      startRenameLayer(layerIdx);
+    };
 
     const visBtn = document.createElement("button");
     visBtn.type = "button";
@@ -709,7 +790,7 @@ function renderLayerBar() {
       toggleLayerVisibility(layerIdx);
     };
 
-    labelCard.append(selectBtnChip, visBtn);
+    labelCard.append(renameBtn, visBtn);
     row.appendChild(labelCard);
 
     frames.forEach((frameLayers, frameIdx) => {
