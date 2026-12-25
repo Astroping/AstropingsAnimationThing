@@ -12,6 +12,9 @@ const helperCtx = helperCanvas.getContext("2d");
 
 const brushCursor = document.getElementById("brushCursor");
 const brushSizeInput = document.getElementById("brushSize");
+const penStabilizerControl = document.getElementById("penStabilizerControl");
+const penStabilizerInput = document.getElementById("penStabilizer");
+const penStabilizerValue = document.getElementById("penStabilizerValue");
 const selectionBox = document.getElementById("selectionBox");
 const selectBtn = document.getElementById("selectBtn");
 const lassoBtn = document.getElementById("lassoBtn");
@@ -88,6 +91,7 @@ let tool = "pen";
 let onionEnabled = true;
 let playTimer = null;
 let points = [];
+let ropeTip = null;
 
 let activeProjectId = null;
 let activeProjectName = "Untitled project";
@@ -410,6 +414,7 @@ drawCanvas.addEventListener("pointerdown", (e) => {
 
   const pt = getCoords(e);
   const size = Number(brushSizeInput?.value) || 4;
+  ropeTip = tool === "pen" ? { x: pt.x, y: pt.y } : null;
   points = [{ ...pt, size }, { ...pt, size }];
 
   layerWorkCtx.lineCap = "round";
@@ -429,15 +434,40 @@ drawCanvas.addEventListener("pointermove", (e) => {
   if (!isDrawing || tool === "select" || tool === "lasso") return;
 
   const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+  const stabilizer = tool === "pen"
+    ? Math.max(0, Math.min(100, Number(penStabilizerInput?.value) || 0))
+    : 0;
+  const ropeSlack = (stabilizer / 100) * 65;
+  const ropePull = 1 - (stabilizer / 100) * 0.85;
+
   for (const ev of events) {
     const raw = getCoords(ev);
-    const prev = points[points.length - 1];
-    const smoothFactor = 0.55;
-    points.push({
-      x: prev.x + (raw.x - prev.x) * smoothFactor,
-      y: prev.y + (raw.y - prev.y) * smoothFactor,
-      size: Number(brushSizeInput?.value) || 4
-    });
+    const size = Number(brushSizeInput?.value) || 4;
+
+    if (tool === "pen" && stabilizer > 0 && ropeTip) {
+      const dx = raw.x - ropeTip.x;
+      const dy = raw.y - ropeTip.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > ropeSlack) {
+        const excess = dist - ropeSlack;
+        ropeTip = {
+          x: ropeTip.x + (dx / dist) * excess * ropePull,
+          y: ropeTip.y + (dy / dist) * excess * ropePull
+        };
+      }
+      points.push({ x: ropeTip.x, y: ropeTip.y, size });
+    } else {
+      if (tool === "pen") {
+        ropeTip = { x: raw.x, y: raw.y };
+      }
+      const prev = points[points.length - 1];
+      const smoothFactor = tool === "pen" ? 1 : 0.55;
+      points.push({
+        x: prev.x + (raw.x - prev.x) * smoothFactor,
+        y: prev.y + (raw.y - prev.y) * smoothFactor,
+        size
+      });
+    }
   }
 
   renderSmoothStroke();
@@ -446,6 +476,7 @@ drawCanvas.addEventListener("pointermove", (e) => {
 drawCanvas.addEventListener("pointerup", () => {
   if (!isDrawing) return;
   isDrawing = false;
+  ropeTip = null;
   points = [];
   layerWorkCtx.globalCompositeOperation = "source-over";
   frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
@@ -1207,13 +1238,26 @@ function loadFrame(index, rebuildStrip = false) {
 }
 
 // --- 3. Timeline & Tool Actions ---
+function updatePenStabilizerUI() {
+  if (penStabilizerControl) {
+    penStabilizerControl.hidden = tool !== "pen";
+  }
+  if (penStabilizerValue && penStabilizerInput) {
+    penStabilizerValue.textContent = `${Number(penStabilizerInput.value) || 0}%`;
+  }
+}
+
 function setTool(selected) {
   tool = selected;
   document.getElementById("penBtn")?.classList.toggle("active", tool === "pen");
   document.getElementById("eraserBtn")?.classList.toggle("active", tool === "eraser");
   selectBtn?.classList.toggle("active", tool === "select");
   lassoBtn?.classList.toggle("active", tool === "lasso");
+  updatePenStabilizerUI();
 }
+
+penStabilizerInput?.addEventListener("input", updatePenStabilizerUI);
+updatePenStabilizerUI();
 
 function addBlankFrame() {
   if (playTimer || activeProjectIsCommunity) return;
