@@ -30,6 +30,7 @@ const mode2Btn = document.getElementById("mode2Btn");
 const bgColorPicker = document.getElementById("bgColorPicker");
 const textColorPicker = document.getElementById("textColorPicker");
 const themeBtn = document.getElementById("themeBtn");
+const fontSelect = document.getElementById("fontSelect");
 
 const audioUploadBtn = document.getElementById("audioUploadBtn");
 const audioInput = document.getElementById("audioInput");
@@ -76,6 +77,9 @@ if (!layerTimelineBar && timelineStrip?.parentElement) {
   layerTimelineBar.id = "layerTimelineBar";
   layerTimelineBar.className = "layer-timeline-bar";
   timelineStrip.parentElement.insertBefore(layerTimelineBar, timelineStrip);
+}
+if (timelineStrip) {
+  timelineStrip.hidden = true;
 }
 
 // App State
@@ -274,14 +278,70 @@ themeBtn?.addEventListener("click", () => {
     localStorage.removeItem("theme");
   }
   setMode("mode1");
+
+const FONT_FAMILIES = {
+  "Poppins": '"Poppins", sans-serif',
+  "Inter": '"Inter", sans-serif',
+  "Lora": '"Lora", Georgia, serif',
+  "JetBrains Mono": '"JetBrains Mono", monospace',
+  "Josefin Sans": '"Josefin Sans", sans-serif',
+  "Cera Round Pro": '"Cera Round Pro", sans-serif',
+  "System": 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+};
+
+function applyFontFamily(fontKey) {
+  const chosenKey = Object.prototype.hasOwnProperty.call(FONT_FAMILIES, fontKey) ? fontKey : "Poppins";
+  document.documentElement.style.setProperty("--app-font", FONT_FAMILIES[chosenKey]);
+  if (fontSelect) {
+    fontSelect.value = chosenKey;
+  }
+  try {
+    localStorage.setItem("appFont", chosenKey);
+  } catch (_) {}
+}
+
+fontSelect?.addEventListener("change", () => {
+  applyFontFamily(fontSelect.value);
 });
 
+applyFontFamily(localStorage.getItem("appFont") || "Poppins");
+
+});
+
+let settingsHideTimeout = null;
+
+function setSettingsOpen(open) {
+  if (!settingsDiv) return;
+  if (settingsHideTimeout !== null) {
+    clearTimeout(settingsHideTimeout);
+    settingsHideTimeout = null;
+  }
+  if (open) {
+    settingsDiv.hidden = false;
+    settingsDiv.classList.remove("is-open");
+    void settingsDiv.offsetWidth;
+    requestAnimationFrame(() => {
+      settingsDiv.classList.add("is-open");
+    });
+  } else {
+    settingsDiv.classList.remove("is-open");
+    settingsHideTimeout = setTimeout(() => {
+      settingsHideTimeout = null;
+      if (!settingsDiv.classList.contains("is-open")) {
+        settingsDiv.hidden = true;
+      }
+    }, 220);
+  }
+}
+
 settingsBtn?.addEventListener("click", () => {
-  if (settingsDiv) settingsDiv.hidden = !settingsDiv.hidden;
+  if (!settingsDiv) return;
+  const isCurrentlyOpen = !settingsDiv.hidden && settingsDiv.classList.contains("is-open");
+  setSettingsOpen(!isCurrentlyOpen);
 });
 
 closeSettingsBtn?.addEventListener("click", () => {
-  if (settingsDiv) settingsDiv.hidden = true;
+  setSettingsOpen(false);
 });
 
 mode1Btn?.addEventListener("click", () => setMode("mode1"));
@@ -1130,9 +1190,15 @@ function saveCurrentFrame() {
   scheduleProjectSave();
 }
 
+function setTimelineStripHidden(hidden = true) {
+  if (timelineStrip) {
+    timelineStrip.hidden = Boolean(hidden);
+  }
+}
+
 function renderTimeline() {
   renderLayerBar();
-  if (!timelineStrip) return;
+  if (!timelineStrip || timelineStrip.hidden) return;
   timelineStrip.innerHTML = "";
 
   frames.forEach((frameLayers, index) => {
