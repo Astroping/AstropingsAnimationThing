@@ -98,6 +98,22 @@ input[type="number"] {
   color: #fff;
 }
 
+.pen-stabilizer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.pen-stabilizer[hidden] {
+  display: none;
+}
+
+.pen-stabilizer input[type="range"] {
+  width: 84px;
+}
+
 /* Drawing Stage */
 .stage {
   position: relative; width: 1080px; height: 720px; max-width: 95vw;
