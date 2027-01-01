@@ -1483,6 +1483,78 @@ communitySubmissionForm?.addEventListener("submit", async (event) => {
   finally { if (submitProjectBtn) submitProjectBtn.disabled = false; syncSubmissionTypeUI(); }
 });
 
+const submissionDetailPage = document.getElementById("submissionDetailPage");
+const closeDetailPageBtn = document.getElementById("closeDetailPageBtn");
+const detailLogoImg = document.getElementById("detailLogoImg");
+const detailTitleText = document.getElementById("detailTitleText");
+const detailMeta = document.getElementById("detailMeta");
+const detailDescription = document.getElementById("detailDescription");
+const detailPlayBtn = document.getElementById("detailPlayBtn");
+const detailAddEpisodeBtn = document.getElementById("detailAddEpisodeBtn");
+let activeDetailProject = null;
+
+function openSubmissionDetailPage(project) {
+  if (!submissionDetailPage) {
+    openCommunitySubmission(project);
+    return;
+  }
+  activeDetailProject = project;
+
+  const fullTitle = project.episode_title
+    ? `${project.title} — ${project.episode_title}`
+    : project.title;
+
+  if (project.logo_data && detailLogoImg) {
+    detailLogoImg.src = project.logo_data;
+    detailLogoImg.alt = fullTitle;
+    detailLogoImg.hidden = false;
+    if (detailTitleText) detailTitleText.hidden = true;
+  } else {
+    if (detailLogoImg) {
+      detailLogoImg.hidden = true;
+      detailLogoImg.removeAttribute("src");
+    }
+    if (detailTitleText) {
+      detailTitleText.textContent = fullTitle;
+      detailTitleText.hidden = false;
+    }
+  }
+
+  const typeLabel = project.submission_type === "series" ? "Series" : "Movie";
+  const fmtLabel = (project.file_type || "astroproj").toUpperCase();
+  if (detailMeta) detailMeta.textContent = `${typeLabel} · ${fmtLabel} · By ${project.author}`;
+  if (detailDescription) {
+    detailDescription.textContent = project.description?.trim() || "No description provided.";
+  }
+
+  const isCreator =
+    project.submission_type === "series" &&
+    currentAuthSession?.user?.id &&
+    project.creator_id === currentAuthSession.user.id;
+  if (detailAddEpisodeBtn) detailAddEpisodeBtn.hidden = !isCreator;
+
+  submissionDetailPage.setAttribute("aria-hidden", "false");
+  submissionDetailPage.classList.add("is-open");
+}
+
+function closeSubmissionDetailPage() {
+  if (!submissionDetailPage) return;
+  submissionDetailPage.classList.remove("is-open");
+  submissionDetailPage.setAttribute("aria-hidden", "true");
+}
+
+closeDetailPageBtn?.addEventListener("click", closeSubmissionDetailPage);
+detailPlayBtn?.addEventListener("click", () => {
+  if (!activeDetailProject) return;
+  openCommunitySubmission(activeDetailProject);
+});
+detailAddEpisodeBtn?.addEventListener("click", () => {
+  if (!activeDetailProject) return;
+  closeSubmissionDetailPage();
+  openAddEpisodeDialog(activeDetailProject);
+});
+
+
 document.getElementById("newProjectBtn")?.addEventListener("click", () => startNewProject());
 document.getElementById("backToProjectsBtn")?.addEventListener("click", returnToProjects);
 document.getElementById("renameActiveProjectBtn")?.addEventListener("click", async () => {
