@@ -91,8 +91,6 @@
 
   <dialog id="communitySubmissionDialog" class="export-dialog" aria-labelledby="communitySubmissionTitle">
     <form id="communitySubmissionForm" class="export-dialog-content">
-        <label for="submissionLogoInput">Show/movie logo (optional image, or leave blank for text)</label>
-        <input id="submissionLogoInput" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" />
       <h2 id="communitySubmissionTitle">Add submission</h2>
       <p id="submissionModeNote" class="export-note">Your submission will be reviewed before it appears in the public gallery. Do not include personal or sensitive information.</p>
 
@@ -107,6 +105,9 @@
       <p id="seriesAuthWarning" class="export-status" data-error="true" hidden>
         You must sign in to create a series. <button id="inlineSignInBtn" type="button" class="text-link" style="background:none;padding:0;">Sign in now</button>
       </p>
+
+      <label for="submissionLogoInput">Show/movie logo (optional image, or leave blank for text)</label>
+      <input id="submissionLogoInput" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml">
 
       <label for="submissionFileInput">File (.astroproj or .mp4)</label>
       <input class="SubmitFileBtn" id="submissionFileInput" type="file" accept=".astroproj,application/json,.mp4,video/mp4" required>
@@ -154,11 +155,11 @@
     </header>
 
     <div id="contextMenu" class="context-menu" hidden>
-      <button id="ctxDupBtn">Duplicate Frame</button>
-      <button id="ctxDelBtn">Delete Frame</button>
+      <button id="ctxDupBtn" type="button">Duplicate Frame</button>
+      <button id="ctxDelBtn" type="button">Delete Frame</button>
     </div>
 
-    <button id="settingsBtn" class="settings-btn" title="Settings">
+    <button id="settingsBtn" class="settings-btn" type="button" title="Settings">
       <i class="fa-solid fa-gear"></i>
     </button>
 
@@ -175,20 +176,19 @@
         <label for="bgColorPicker" hidden>Background Color</label>
         <input type="color" id="textColorPicker" value="#ffffff" title="Text Color" hidden>
         <label for="textColorPicker" hidden>Text Color</label>
-        <button class="close" id="closeSettingsBtn">&times;</button>
+        <button type="button" class="close" id="closeSettingsBtn">&times;</button>
       </div>
     </div>
 
-    <!-- Top Drawing Tools -->
     <div class="toolbar">
       <label id="penStabilizerControl" class="pen-stabilizer" hidden>Stabilizer <span id="penStabilizerValue">0%</span><input type="range" id="penStabilizer" min="0" max="100" value="0" title="Pen Rope Stabilizer" /></label>
-      <button id="penBtn" class="active">
+      <button id="penBtn" class="active" type="button">
         <i class="fa-solid fa-pen"></i>
       </button>
-      <button id="eraserBtn">
+      <button id="eraserBtn" type="button">
         <i class="fa-solid fa-eraser"></i>
       </button>
-      <button id="selectBtn" title="Select">
+      <button id="selectBtn" title="Select" type="button">
         <i class="fa-solid fa-object-group"></i>
       </button>
       <button id="lassoBtn" title="Lasso Select" type="button">
@@ -196,24 +196,23 @@
       </button>
       <input type="color" id="colorPicker" value="#111111" title="Brush Color" />
       <label>Size<input type="range" id="brushSize" min="1" max="60" value="4" /></label>
-      <button id="onionBtn" class="active">
+      <button id="onionBtn" class="active" type="button">
         Onion Skin: ON
       </button>
-      <button id="clearBtn" title="Clear Canvas">
+      <button id="clearBtn" title="Clear Canvas" type="button">
         <i class="fa-solid fa-trash"></i>
       </button>
-      <button id="undoBtn" title="Undo">
+      <button id="undoBtn" title="Undo" type="button">
         <i class="fa-solid fa-undo"></i>
       </button>
-      <button id="redoBtn" title="Redo">
+      <button id="redoBtn" title="Redo" type="button">
         <i class="fa-solid fa-redo"></i>
       </button>
-      <button id="themeBtn" title="Toggle Theme">
+      <button id="themeBtn" title="Toggle Theme" type="button">
         <i class="fa-solid fa-moon"></i>
       </button>
     </div>
 
-    <!-- Drawing Stage -->
     <div class="stage">
       <canvas class="canvas" id="onionCanvas" width="1080" height="720"></canvas>
       <canvas class="canvas" id="lassoCanvas" width="1080" height="720"></canvas>
@@ -222,20 +221,19 @@
       <div id="selectionBox" hidden></div>
     </div>
 
-    <!-- Frame Actions & Playback -->
     <div class="controls">
-      <button id="prevBtn">&lt; Prev</button>
+      <button id="prevBtn" type="button">&lt; Prev</button>
       <span id="frameIndicator">Frame 1 / 1</span>
-      <button id="nextBtn">Next &gt;</button>
-      <button id="exportBtn">Export Animation</button>
-      <button id="exportProjectBtn">Export Project</button>
-      <button id="importProjectBtn">Import Project</button>
+      <button id="nextBtn" type="button">Next &gt;</button>
+      <button id="exportBtn" type="button">Export Animation</button>
+      <button id="exportProjectBtn" type="button">Export Project</button>
+      <button id="importProjectBtn" type="button">Import Project</button>
       <input type="file" id="projectInput" accept=".astroproj,application/json" hidden />
-      <button id="dupFrameBtn">Duplicate</button>
-      <button id="delFrameBtn">Delete</button>
+      <button id="dupFrameBtn" type="button">Duplicate</button>
+      <button id="delFrameBtn" type="button">Delete</button>
       <label>FPS <input type="number" id="fpsInput" min="1" max="60" value="12" /></label>
-      <button id="playBtn">Play</button>
-      <button id="audioUploadBtn"><i class="fa-solid fa-file-audio"></i> Upload Audio</button>
+      <button id="playBtn" type="button">Play</button>
+      <button id="audioUploadBtn" type="button"><i class="fa-solid fa-file-audio"></i> Upload Audio</button>
       <input type="file" id="audioInput" accept="audio/*" hidden />
       <span id="audioFileName">No audio</span>
     </div>
@@ -268,32 +266,33 @@
       </div>
     </dialog>
 
-    <!-- Visible Horizontal Frame Timeline -->
     <div class="timeline-wrapper">
       <div id="layerTimelineBar" class="layer-timeline-bar"></div>
       <div id="timelineStrip" class="timeline-strip"></div>
       <canvas id="waveformCanvas" width="720" height="36" aria-label="Audio waveform timeline"></canvas>
     </div>
   </main>
-<aside id="submissionDetailPage" class="submission-detail-page" aria-hidden="true">
-  <div class="detail-backdrop"></div>
-  <div class="detail-content">
-    <button id="closeDetailPageBtn" class="detail-close-btn" type="button" aria-label="Back">← Back</button>
 
-    <div class="detail-hero">
-      <div class="detail-logo-wrap">
-        <img id="detailLogoImg" class="detail-logo-img" alt="" hidden />
-        <h2 id="detailTitleText" class="detail-title-text"></h2>
-      </div>
-      <p id="detailMeta" class="detail-meta"></p>
-      <p id="detailDescription" class="detail-description"></p>
-      <div class="detail-actions">
-        <button id="detailPlayBtn" class="detail-play-btn" type="button">▶ Watch</button>
-        <button id="detailAddEpisodeBtn" class="detail-secondary-btn" type="button" hidden>+ Add episode</button>
+  <aside id="submissionDetailPage" class="submission-detail-page" aria-hidden="true">
+    <div class="detail-backdrop"></div>
+    <div class="detail-content">
+      <button id="closeDetailPageBtn" class="detail-close-btn" type="button" aria-label="Back">← Back</button>
+
+      <div class="detail-hero">
+        <div class="detail-logo-wrap">
+          <img id="detailLogoImg" class="detail-logo-img" alt="" hidden />
+          <h2 id="detailTitleText" class="detail-title-text"></h2>
+        </div>
+        <p id="detailMeta" class="detail-meta"></p>
+        <p id="detailDescription" class="detail-description"></p>
+        <div class="detail-actions">
+          <button id="detailPlayBtn" class="detail-play-btn" type="button">▶ Watch</button>
+          <button id="detailAddEpisodeBtn" class="detail-secondary-btn" type="button" hidden>+ Add episode</button>
+        </div>
       </div>
     </div>
-  </div>
-</aside>
+  </aside>
+
   <script src="community-config.js"></script>
   <script src="main.js"></script>
 </body>
