@@ -337,6 +337,7 @@ textColorPicker?.addEventListener("input", () => {
 });
 
 setMode("mode1");
+
 // --- History (Undo / Redo) ---
 function cloneFrames(sourceFrames) {
   return sourceFrames.map((frameLayers) =>
@@ -1069,6 +1070,7 @@ function loadFrame(index, rebuildStrip = false) {
   if (rebuildStrip) renderTimeline();
   else renderLayerBar();
 }
+
 // --- 3. Timeline & Tool Actions ---
 function updatePenStabilizerUI() {
   if (penStabilizerControl) penStabilizerControl.hidden = tool !== "pen";
@@ -1354,6 +1356,251 @@ confirmExportBtn?.addEventListener("click", async () => {
     confirmExportBtn.disabled = false;
   }
 });
+// --- 7. Project Import / Export & Audio ---
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error("Unable to read file."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function imageDataToDataUrl(imageData) {
+  helperCtx.putImageData(imageData, 0, 0);
+  return helperCanvas.toDataURL("image/png");
+}
+
+function frameLayersToDataUrl(frameLayers) {
+  compositeFrame(helperCtx, frameLayers);
+  return helperCanvas.toDataURL("image/png");
+}
+
+async function createProjectFile() {
+  const projectFrames = frames.map((frameLayers) => frameLayersToDataUrl(frameLayers));
+  const serializedLayers = frames.map((frameLayers) =>
+    ensureFrameHasAllLayers(frameLayers).map((imgData) => imageDataToDataUrl(imgData))
+  );
+  const audio = bgAudio.src
+    ? {
+        name: bgAudioFileName,
+        data: await blobToDataUrl(await fetch(bgAudio.src).then((response) => response.blob()))
+      }
+    : null;
+  return new Blob([JSON.stringify({
+    format: "astroproj",
+    version: 1,
+    width: drawCanvas.width,
+    height: drawCanvas.height,
+    fps: Number(document.getElementById("fpsInput")?.value) || 12,
+    layers: cloneLayers(layers),
+    layerFrames: serializedLayers,
+    frames: projectFrames,
+    audio
+  })], { type: "application/json" });
+}
+
+exportProjectBtn?.addEventListener("click", async () => {
+  if (playTimer) return;
+  commitSelection();
+  saveCurrentFrame();
+  try {
+    const projectFile = await createProjectFile();
+    const url = URL.createObjectURL(projectFile);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "animation.astroproj";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    alert(`Could not export project: ${error.message}`);
+  }
+});
+
+function decodeProjectAudio(audio) {
+  if (!audio || typeof audio.data !== "string") return null;
+  const match = /^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(audio.data);
+  if (!match) return null;
+  try {
+    const mimeType = match[1] || "audio/mpeg";
+    const binary = atob(match[2].replace(/\s+/g, ""));
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    return new File([bytes], audio.name || "audio", { type: mimeType });
+  } catch { return null; }
+}
+
+async function decodeProjectFrame(dataUrl) {
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) return blankImageData();
+  try {
+    const image = new Image();
+    image.src = dataUrl;
+    await image.decode();
+    const frameCanvas = document.createElement("canvas");
+    frameCanvas.width = drawCanvas.width;
+    frameCanvas.height = drawCanvas.height;
+    const frameCtx = frameCanvas.getContext("2d", { willReadFrequently: true });
+    frameCtx.drawImage(image, 0, 0, drawCanvas.width, drawCanvas.height);
+    return frameCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+  } catch { return blankImageData(); }
+}
+
+async function parseProjectFile(file) {
+  const rawText = typeof file === "string" ? file : await file.text();
+  const project = JSON.parse(rawText);
+  if (!project || typeof project !== "object") throw new Error("This project file could not be read.");
+  if (project.format && project.format !== "astroproj") throw new Error("This is not a supported .astroproj file.");
+  const fps = Math.min(60, Math.max(1, Number(project.fps) || 12));
+  const rawFrames = Array.isArray(project.frames) && project.frames.length > 0 ? project.frames : [blankImageData()];
+  const parsedLayers = cloneLayers(project.layers);
+  let loadedFrames;
+  if (Array.isArray(project.layerFrames) && project.layerFrames.length === rawFrames.length) {
+    loadedFrames = await Promise.all(project.layerFrames.map(async (layerUrls) => {
+      const imgs = await Promise.all((Array.isArray(layerUrls) ? layerUrls : []).map(decodeProjectFrame));
+      while (imgs.length < parsedLayers.length) imgs.push(blankImageData());
+      return imgs.slice(0, parsedLayers.length);
+    }));
+  } else {
+    const flatFrames = await Promise.all(rawFrames.map(decodeProjectFrame));
+    loadedFrames = flatFrames.map((imgData) => {
+      const frameLayers = parsedLayers.map(() => blankImageData());
+      frameLayers[0] = imgData;
+      return frameLayers;
+    });
+  }
+  return { fps, layers: parsedLayers, frames: loadedFrames, audioFile: decodeProjectAudio(project.audio) };
+}
+
+importProjectBtn?.addEventListener("click", () => {
+  if (playTimer || activeProjectIsCommunity) return;
+  projectInput?.click();
+});
+
+projectInput?.addEventListener("change", async () => {
+  const file = projectInput.files[0];
+  projectInput.value = "";
+  if (!file) return;
+  try {
+    const project = await parseProjectFile(file);
+    commitSelection();
+    saveCurrentFrame();
+    layers = cloneLayers(project.layers);
+    activeLayer = 0;
+    frames = project.frames;
+    currentFrame = 0;
+    clearHistory();
+    const fpsInput = document.getElementById("fpsInput");
+    if (fpsInput) fpsInput.value = project.fps;
+    loadFrame(0, true);
+    if (project.audioFile) await loadAudioFile(project.audioFile);
+    else clearAudioFile();
+    scheduleProjectSave();
+  } catch (error) {
+    alert(`Could not import project: ${error.message}`);
+  }
+});
+
+audioUploadBtn?.addEventListener("click", () => audioInput?.click());
+bgAudio.addEventListener("ended", () => {
+  if (!playTimer) return;
+  clearInterval(playTimer);
+  playTimer = null;
+  const playBtnEl = document.getElementById("playBtn");
+  if (playBtnEl) playBtnEl.textContent = "Play";
+  drawWaveform(1);
+  updateHistoryButtons();
+});
+
+async function loadAudioFile(file) {
+  bgAudio.pause();
+  if (bgAudioUrl) URL.revokeObjectURL(bgAudioUrl);
+  bgAudioUrl = URL.createObjectURL(file);
+  bgAudio.currentTime = 0;
+  bgAudio.src = bgAudioUrl;
+  bgAudioFileName = file.name;
+  if (audioFileName) audioFileName.textContent = file.name;
+  decodedAudioBuffer = null;
+  wavePeaks = [];
+  drawWaveform(0);
+  try {
+    const arrayBuffer = await file.arrayBuffer();
+    const tempCtx = new (window.AudioContext || window.webkitAudioContext)();
+    let audioBuffer;
+    try { audioBuffer = await tempCtx.decodeAudioData(arrayBuffer); } finally { await tempCtx.close(); }
+    decodedAudioBuffer = audioBuffer;
+    extractPeaks(audioBuffer);
+    drawWaveform(0);
+  } catch {
+    if (audioFileName) audioFileName.textContent = `${file.name} (could not decode)`;
+  }
+  scheduleProjectSave();
+}
+
+function clearAudioFile() {
+  bgAudio.pause();
+  if (bgAudioUrl) URL.revokeObjectURL(bgAudioUrl);
+  bgAudioUrl = null;
+  bgAudio.removeAttribute("src");
+  bgAudio.load();
+  bgAudioFileName = null;
+  decodedAudioBuffer = null;
+  wavePeaks = [];
+  if (audioFileName) audioFileName.textContent = "No audio";
+  drawWaveform(0);
+  scheduleProjectSave();
+}
+
+audioInput?.addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (file) await loadAudioFile(file);
+});
+
+function extractPeaks(audioBuffer) {
+  waveCanvas.width = Math.max(160, waveCanvas.clientWidth || 720);
+  const channelData = audioBuffer.getChannelData(0);
+  const totalBars = Math.floor(waveCanvas.width / 3);
+  const samplesPerBar = Math.floor(channelData.length / totalBars);
+  wavePeaks = [];
+  for (let i = 0; i < totalBars; i++) {
+    let max = 0;
+    const start = i * samplesPerBar;
+    for (let j = 0; j < samplesPerBar; j++) {
+      const val = Math.abs(channelData[start + j] || 0);
+      if (val > max) max = val;
+    }
+    wavePeaks.push(max);
+  }
+}
+
+function drawWaveform(progress = 0) {
+  const width = waveCanvas.width;
+  const height = waveCanvas.height;
+  waveCtx.clearRect(0, 0, width, height);
+  if (wavePeaks.length === 0) return;
+  const textColor = getComputedStyle(document.documentElement).getPropertyValue("--text-color").trim() || "#3b82f6";
+  const centerY = height / 2;
+  wavePeaks.forEach((peak, i) => {
+    const barHeight = Math.max(2, peak * (height - 8));
+    waveCtx.globalAlpha = (i / wavePeaks.length) <= progress ? 1.0 : 0.35;
+    waveCtx.fillStyle = textColor;
+    waveCtx.fillRect(i * 3, centerY - barHeight / 2, 2, barHeight);
+  });
+  waveCtx.globalAlpha = 1.0;
+  waveCtx.fillStyle = "#ef4444";
+  waveCtx.fillRect(progress * width, 0, 2, height);
+}
+
+(function updateWaveformPlayhead() {
+  if (bgAudio.duration && !bgAudio.paused) drawWaveform(bgAudio.currentTime / bgAudio.duration);
+  requestAnimationFrame(updateWaveformPlayhead);
+})();
+
+waveCanvas.addEventListener("click", (e) => {
+  if (!bgAudio.duration) return;
+  const rect = waveCanvas.getBoundingClientRect();
+  bgAudio.currentTime = ((e.clientX - rect.left) / rect.width) * bgAudio.duration;
+  drawWaveform(bgAudio.currentTime / bgAudio.duration);
+});
+
 // --- 8. Sidebar Tabs, Auth, Local Library & Submissions ---
 const AUTH_STORAGE_KEY = "astroping-auth-session";
 let currentAuthSession = (() => {
