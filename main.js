@@ -4,7 +4,6 @@ const onionCanvas = document.getElementById("onionCanvas");
 const onionCtx = onionCanvas.getContext("2d");
 const timelineStrip = document.getElementById("timelineStrip");
 
-// Offscreen helper canvas used to scale full-size ImageData down to thumbnails & composites
 const helperCanvas = document.createElement("canvas");
 helperCanvas.width = drawCanvas.width;
 helperCanvas.height = drawCanvas.height;
@@ -70,7 +69,6 @@ const communitySubmissionForm = document.getElementById("communitySubmissionForm
 const submissionStatus = document.getElementById("submissionStatus");
 const submitProjectBtn = document.getElementById("submitProjectBtn");
 
-// Layer bar inside timeline container (auto-created if not present in HTML)
 let layerTimelineBar = document.getElementById("layerTimelineBar");
 if (!layerTimelineBar && timelineStrip?.parentElement) {
   layerTimelineBar = document.createElement("div");
@@ -78,16 +76,11 @@ if (!layerTimelineBar && timelineStrip?.parentElement) {
   layerTimelineBar.className = "layer-timeline-bar";
   timelineStrip.parentElement.insertBefore(layerTimelineBar, timelineStrip);
 }
-if (timelineStrip) {
-  timelineStrip.hidden = true;
-}
+if (timelineStrip) timelineStrip.hidden = true;
 
-// App State
 let layers = [{ name: "Layer 1", visible: true }];
 let activeLayer = 0;
 let renamingLayerIndex = null;
-
-// Each entry in `frames` is an array of ImageData objects (one per layer)
 let frames = [];
 let currentFrame = 0;
 let isDrawing = false;
@@ -111,7 +104,6 @@ const undoStack = [];
 const redoStack = [];
 const maxHistoryEntries = 30;
 
-// Offscreen canvas for editing only the active layer cleanly
 const layerWorkCanvas = document.createElement("canvas");
 layerWorkCanvas.width = drawCanvas.width;
 layerWorkCanvas.height = drawCanvas.height;
@@ -119,16 +111,15 @@ const layerWorkCtx = layerWorkCanvas.getContext("2d", { willReadFrequently: true
 layerWorkCtx.lineCap = "round";
 layerWorkCtx.lineJoin = "round";
 
-// Offscreen canvas to hold cut pixels with transparency intact
 const floatCanvas = document.createElement("canvas");
 const floatCtx = floatCanvas.getContext("2d");
 
-let selState = "idle"; // "idle" | "selecting" | "selected" | "moving"
+let selState = "idle";
 let selRect = { x: 0, y: 0, w: 0, h: 0 };
 let dragStart = { x: 0, y: 0 };
 let baseImageData = null;
 let selectionHistoryRecorded = false;
-let selectionMode = "box"; // "box" | "lasso"
+let selectionMode = "box";
 let lassoPoints = [];
 let lassoMaskCanvas = null;
 let lassoMaskCtx = null;
@@ -152,27 +143,18 @@ ctx.lineJoin = "round";
 function blankImageData() {
   return ctx.createImageData(drawCanvas.width, drawCanvas.height);
 }
-
 function cloneImageData(imgData) {
   return new ImageData(new Uint8ClampedArray(imgData.data), imgData.width, imgData.height);
 }
-
 function createFrameLayers() {
   return layers.map(() => blankImageData());
 }
-
 function ensureFrameHasAllLayers(frameLayers) {
   const safeFrame = Array.isArray(frameLayers) ? frameLayers : [];
-  while (safeFrame.length < layers.length) {
-    safeFrame.push(blankImageData());
-  }
-  if (safeFrame.length > layers.length) {
-    safeFrame.length = layers.length;
-  }
+  while (safeFrame.length < layers.length) safeFrame.push(blankImageData());
+  if (safeFrame.length > layers.length) safeFrame.length = layers.length;
   for (let i = 0; i < safeFrame.length; i++) {
-    if (!safeFrame[i]) {
-      safeFrame[i] = blankImageData();
-    }
+    if (!safeFrame[i]) safeFrame[i] = blankImageData();
   }
   return safeFrame;
 }
@@ -184,14 +166,12 @@ function compositeFrame(targetCtx, frameLayers, { includeHidden = false } = {}) 
   targetCtx.save();
   targetCtx.globalCompositeOperation = "source-over";
   targetCtx.clearRect(0, 0, targetCtx.canvas.width, targetCtx.canvas.height);
-
   normalized.forEach((imgData, idx) => {
     if (!imgData) return;
     if (!includeHidden && layers[idx] && !layers[idx].visible) return;
     helperCtx.putImageData(imgData, 0, 0);
     targetCtx.drawImage(helperCanvas, 0, 0);
   });
-
   targetCtx.restore();
 }
 
@@ -202,9 +182,7 @@ function renderActiveLayerWorkCanvas(frameIndex = currentFrame, layerIndex = act
   layerWorkCtx.save();
   layerWorkCtx.globalCompositeOperation = "source-over";
   layerWorkCtx.clearRect(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
-  if (layerImg) {
-    layerWorkCtx.putImageData(layerImg, 0, 0);
-  }
+  if (layerImg) layerWorkCtx.putImageData(layerImg, 0, 0);
   layerWorkCtx.restore();
 }
 
@@ -214,17 +192,14 @@ function compositeActiveCanvasWithWork(frameIndex = currentFrame) {
   ctx.save();
   ctx.globalCompositeOperation = "source-over";
   ctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
-
   frameLayers.forEach((imgData, idx) => {
     if (layers[idx] && !layers[idx].visible) return;
-    if (idx === activeLayer) {
-      ctx.drawImage(layerWorkCanvas, 0, 0);
-    } else if (imgData) {
+    if (idx === activeLayer) ctx.drawImage(layerWorkCanvas, 0, 0);
+    else if (imgData) {
       helperCtx.putImageData(imgData, 0, 0);
       ctx.drawImage(helperCanvas, 0, 0);
     }
   });
-
   ctx.restore();
 }
 
@@ -235,20 +210,16 @@ function syncThemeIcon() {
   icon.classList.toggle("fa-moon", !isDark);
   icon.classList.toggle("fa-sun", isDark);
 }
-
 function applyColors(bg, text) {
   document.documentElement.style.setProperty("--bg-color", bg);
   document.documentElement.style.setProperty("--text-color", text);
   document.body.style.backgroundColor = bg;
   document.body.style.color = text;
 }
-
 function setMode(selected) {
   currentMode = selected;
-
   mode1Btn?.classList.toggle("active", selected === "mode1");
   mode2Btn?.classList.toggle("active", selected === "mode2");
-
   if (selected === "mode1") {
     if (themeBtn) themeBtn.hidden = false;
     if (bgColorPicker) bgColorPicker.hidden = true;
@@ -263,11 +234,7 @@ function setMode(selected) {
     document.body.classList.remove("dark-mode");
     applyColors(bgColorPicker?.value || "#ffffff", textColorPicker?.value || "#111111");
   }
-
-  if (wavePeaks.length > 0) {
-    const progress = bgAudio.duration ? bgAudio.currentTime / bgAudio.duration : 0;
-    drawWaveform(progress);
-  }
+  if (wavePeaks.length > 0) drawWaveform(bgAudio.duration ? bgAudio.currentTime / bgAudio.duration : 0);
 }
 
 const FONT_FAMILIES = {
@@ -279,16 +246,12 @@ const FONT_FAMILIES = {
   "Cera Round Pro": '"Cera Round Pro", sans-serif',
   "System": 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
 };
-
 function applyFontFamily(fontKey) {
   const chosenKey = Object.prototype.hasOwnProperty.call(FONT_FAMILIES, fontKey) ? fontKey : "Poppins";
   document.documentElement.style.setProperty("--app-font", FONT_FAMILIES[chosenKey]);
   if (fontSelect) fontSelect.value = chosenKey;
-  try {
-    localStorage.setItem("appFont", chosenKey);
-  } catch (_) {}
+  try { localStorage.setItem("appFont", chosenKey); } catch (_) {}
 }
-
 fontSelect?.addEventListener("change", () => applyFontFamily(fontSelect.value));
 applyFontFamily(localStorage.getItem("appFont") || "Poppins");
 
@@ -302,10 +265,7 @@ themeBtn?.addEventListener("click", () => {
 let settingsHideTimeout = null;
 function setSettingsOpen(open) {
   if (!settingsDiv) return;
-  if (settingsHideTimeout !== null) {
-    clearTimeout(settingsHideTimeout);
-    settingsHideTimeout = null;
-  }
+  if (settingsHideTimeout !== null) { clearTimeout(settingsHideTimeout); settingsHideTimeout = null; }
   if (open) {
     settingsDiv.hidden = false;
     settingsDiv.classList.remove("is-open");
@@ -319,13 +279,10 @@ function setSettingsOpen(open) {
     }, 220);
   }
 }
-
 settingsBtn?.addEventListener("click", () => {
   if (!settingsDiv) return;
-  const isCurrentlyOpen = !settingsDiv.hidden && settingsDiv.classList.contains("is-open");
-  setSettingsOpen(!isCurrentlyOpen);
+  setSettingsOpen(!(!settingsDiv.hidden && settingsDiv.classList.contains("is-open")));
 });
-
 closeSettingsBtn?.addEventListener("click", () => setSettingsOpen(false));
 mode1Btn?.addEventListener("click", () => setMode("mode1"));
 mode2Btn?.addEventListener("click", () => setMode("mode2"));
@@ -335,60 +292,40 @@ bgColorPicker?.addEventListener("input", () => {
 textColorPicker?.addEventListener("input", () => {
   if (currentMode === "mode2") applyColors(bgColorPicker?.value || "#ffffff", textColorPicker.value);
 });
-
 setMode("mode1");
 
 // --- History (Undo / Redo) ---
 function cloneFrames(sourceFrames) {
-  return sourceFrames.map((frameLayers) =>
-    ensureFrameHasAllLayers(frameLayers).map((imgData) => cloneImageData(imgData))
-  );
+  return sourceFrames.map((frameLayers) => ensureFrameHasAllLayers(frameLayers).map((imgData) => cloneImageData(imgData)));
 }
-
 function cloneLayers(sourceLayers) {
-  return (Array.isArray(sourceLayers) && sourceLayers.length > 0
-    ? sourceLayers
-    : [{ name: "Layer 1", visible: true }]
-  ).map((layer, idx) => ({
-    name: typeof layer?.name === "string" && layer.name.trim() ? layer.name : `Layer ${idx + 1}`,
-    visible: layer?.visible !== false
-  }));
+  return (Array.isArray(sourceLayers) && sourceLayers.length > 0 ? sourceLayers : [{ name: "Layer 1", visible: true }])
+    .map((layer, idx) => ({
+      name: typeof layer?.name === "string" && layer.name.trim() ? layer.name : `Layer ${idx + 1}`,
+      visible: layer?.visible !== false
+    }));
 }
-
 function updateHistoryButtons() {
   const undoBtn = document.getElementById("undoBtn");
   const redoBtn = document.getElementById("redoBtn");
   if (undoBtn) undoBtn.disabled = playTimer !== null || undoStack.length === 0;
   if (redoBtn) redoBtn.disabled = playTimer !== null || redoStack.length === 0;
 }
-
 function recordHistory() {
-  undoStack.push({
-    frames: cloneFrames(frames),
-    layers: cloneLayers(layers),
-    activeLayer,
-    currentFrame
-  });
+  undoStack.push({ frames: cloneFrames(frames), layers: cloneLayers(layers), activeLayer, currentFrame });
   if (undoStack.length > maxHistoryEntries) undoStack.shift();
   redoStack.length = 0;
   updateHistoryButtons();
 }
-
 function clearHistory() {
   undoStack.length = 0;
   redoStack.length = 0;
   updateHistoryButtons();
 }
-
 function restoreHistory(source, destination) {
   if (playTimer || source.length === 0) return;
   commitSelection();
-  destination.push({
-    frames: cloneFrames(frames),
-    layers: cloneLayers(layers),
-    activeLayer,
-    currentFrame
-  });
+  destination.push({ frames: cloneFrames(frames), layers: cloneLayers(layers), activeLayer, currentFrame });
   const state = source.pop();
   layers = cloneLayers(state.layers);
   activeLayer = Math.min(Math.max(0, state.activeLayer), layers.length - 1);
@@ -398,15 +335,11 @@ function restoreHistory(source, destination) {
   updateHistoryButtons();
   scheduleProjectSave();
 }
-
 document.getElementById("undoBtn")?.addEventListener("click", () => restoreHistory(undoStack, redoStack));
 document.getElementById("redoBtn")?.addEventListener("click", () => restoreHistory(redoStack, undoStack));
-
 document.addEventListener("keydown", (event) => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-  if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) {
-    return;
-  }
+  if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) return;
   if (event.key.toLowerCase() === "z") {
     event.preventDefault();
     restoreHistory(event.shiftKey ? redoStack : undoStack, event.shiftKey ? undoStack : redoStack);
@@ -416,87 +349,61 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-// --- 1. Drawing Logic ---
+// --- Drawing Logic ---
 function getCoords(e) {
   const rect = drawCanvas.getBoundingClientRect();
-  return {
-    x: (e.clientX - rect.left) * (drawCanvas.width / rect.width),
-    y: (e.clientY - rect.top) * (drawCanvas.height / rect.height)
-  };
+  return { x: (e.clientX - rect.left) * (drawCanvas.width / rect.width), y: (e.clientY - rect.top) * (drawCanvas.height / rect.height) };
 }
-
 function getCanvasCoords(e) {
   const rect = drawCanvas.getBoundingClientRect();
-  return {
-    x: Math.round((e.clientX - rect.left) * (drawCanvas.width / rect.width)),
-    y: Math.round((e.clientY - rect.top) * (drawCanvas.height / rect.height))
-  };
+  return { x: Math.round((e.clientX - rect.left) * (drawCanvas.width / rect.width)), y: Math.round((e.clientY - rect.top) * (drawCanvas.height / rect.height)) };
 }
-
 drawCanvas.addEventListener("pointerdown", (e) => {
   if (playTimer || tool === "select" || tool === "lasso" || activeProjectIsCommunity) return;
   if (!layers[activeLayer]?.visible) return;
-
   recordHistory();
   isDrawing = true;
   drawCanvas.setPointerCapture(e.pointerId);
-
   const pt = getCoords(e);
   const size = Number(brushSizeInput?.value) || 4;
   ropeTip = tool === "pen" ? { x: pt.x, y: pt.y } : null;
   points = [{ ...pt, size }, { ...pt, size }];
-
   layerWorkCtx.lineCap = "round";
   layerWorkCtx.lineJoin = "round";
-
-  if (tool === "eraser") {
-    layerWorkCtx.globalCompositeOperation = "destination-out";
-  } else {
+  if (tool === "eraser") layerWorkCtx.globalCompositeOperation = "destination-out";
+  else {
     layerWorkCtx.globalCompositeOperation = "source-over";
     layerWorkCtx.strokeStyle = document.getElementById("colorPicker")?.value || "#000000";
   }
-
   renderSmoothStroke();
 });
-
 drawCanvas.addEventListener("pointermove", (e) => {
   if (!isDrawing || tool === "select" || tool === "lasso") return;
   const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
   const stabilizer = tool === "pen" ? Math.max(0, Math.min(100, Number(penStabilizerInput?.value) || 0)) : 0;
   const ropeSlack = (stabilizer / 100) * 65;
   const ropePull = 1 - (stabilizer / 100) * 0.85;
-
   for (const ev of events) {
     const raw = getCoords(ev);
     const size = Number(brushSizeInput?.value) || 4;
-
     if (tool === "pen" && stabilizer > 0 && ropeTip) {
       const dx = raw.x - ropeTip.x;
       const dy = raw.y - ropeTip.y;
       const dist = Math.hypot(dx, dy);
       if (dist > ropeSlack) {
         const excess = dist - ropeSlack;
-        ropeTip = {
-          x: ropeTip.x + (dx / dist) * excess * ropePull,
-          y: ropeTip.y + (dy / dist) * excess * ropePull
-        };
+        ropeTip = { x: ropeTip.x + (dx / dist) * excess * ropePull, y: ropeTip.y + (dy / dist) * excess * ropePull };
       }
       points.push({ x: ropeTip.x, y: ropeTip.y, size });
     } else {
       if (tool === "pen") ropeTip = { x: raw.x, y: raw.y };
       const prev = points[points.length - 1];
       const smoothFactor = tool === "pen" ? 1 : 0.55;
-      points.push({
-        x: prev.x + (raw.x - prev.x) * smoothFactor,
-        y: prev.y + (raw.y - prev.y) * smoothFactor,
-        size
-      });
+      points.push({ x: prev.x + (raw.x - prev.x) * smoothFactor, y: prev.y + (raw.y - prev.y) * smoothFactor, size });
     }
   }
-
   renderSmoothStroke();
 });
-
 drawCanvas.addEventListener("pointerup", () => {
   if (!isDrawing) return;
   isDrawing = false;
@@ -508,7 +415,6 @@ drawCanvas.addEventListener("pointerup", () => {
   saveCurrentFrame();
   updateSingleThumbnail(currentFrame);
 });
-
 function renderSmoothStroke() {
   renderActiveLayerWorkCanvas(currentFrame, activeLayer);
   if (points.length >= 2) {
@@ -534,15 +440,12 @@ function renderSmoothStroke() {
 
 // --- Selection Tool (Box & Lasso) ---
 function clearLassoOverlay() {
-  if (!lassoCtx || !lassoCanvas) return;
-  lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+  if (lassoCtx && lassoCanvas) lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
 }
-
 function drawLassoPathOverlay(pointsList, closed = false) {
   if (!lassoCtx || !lassoCanvas) return;
   clearLassoOverlay();
   if (!Array.isArray(pointsList) || pointsList.length === 0) return;
-
   lassoCtx.save();
   lassoCtx.beginPath();
   lassoCtx.moveTo(pointsList[0].x, pointsList[0].y);
@@ -558,7 +461,6 @@ function drawLassoPathOverlay(pointsList, closed = false) {
   lassoCtx.stroke();
   lassoCtx.restore();
 }
-
 function updateBoxUI() {
   if (!selectionBox) return;
   const rect = drawCanvas.getBoundingClientRect();
@@ -569,7 +471,6 @@ function updateBoxUI() {
   selectionBox.style.width = `${selRect.w * scaleX}px`;
   selectionBox.style.height = `${selRect.h * scaleY}px`;
 }
-
 function commitSelection() {
   if (selState === "selected" || selState === "moving") {
     layerWorkCtx.save();
@@ -577,7 +478,6 @@ function commitSelection() {
     if (baseImageData) layerWorkCtx.putImageData(baseImageData, 0, 0);
     layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y, selRect.w, selRect.h);
     layerWorkCtx.restore();
-
     frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
     frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
     saveCurrentFrame();
@@ -590,339 +490,178 @@ function commitSelection() {
   resizeStartLassoPoints = null;
   lassoPoints = [];
   clearLassoOverlay();
-  if (selectionBox) {
-    selectionBox.hidden = true;
-    selectionBox.classList.remove("ready-to-move");
-  }
+  if (selectionBox) { selectionBox.hidden = true; selectionBox.classList.remove("ready-to-move"); }
   baseImageData = null;
   selectionHistoryRecorded = false;
 }
-
-selectBtn?.addEventListener("click", () => {
-  commitSelection();
-  selectionMode = "box";
-  setTool("select");
-  if (brushCursor && !activeProjectIsCommunity) updateBrushCursor();
-});
-
-lassoBtn?.addEventListener("click", () => {
-  commitSelection();
-  selectionMode = "lasso";
-  setTool("lasso");
-  if (brushCursor && !activeProjectIsCommunity) updateBrushCursor();
-});
-
+selectBtn?.addEventListener("click", () => { commitSelection(); selectionMode = "box"; setTool("select"); if (brushCursor && !activeProjectIsCommunity) updateBrushCursor(); });
+lassoBtn?.addEventListener("click", () => { commitSelection(); selectionMode = "lasso"; setTool("lasso"); if (brushCursor && !activeProjectIsCommunity) updateBrushCursor(); });
 selectionBox?.addEventListener("pointerdown", (e) => {
   const handleEl = e.target.closest(".transform-handle");
   if (!handleEl || selState !== "selected" || playTimer || activeProjectIsCommunity) return;
-  e.preventDefault();
-  e.stopPropagation();
-
+  e.preventDefault(); e.stopPropagation();
   activeHandle = handleEl.dataset.handle;
   resizeStartRect = { ...selRect };
   resizeStartPos = getCanvasCoords(e);
   resizeStartLassoPoints = lassoPoints.length >= 3 ? lassoPoints.map((pt) => ({ ...pt })) : null;
   selState = "resizing";
-  if (!selectionHistoryRecorded) {
-    recordHistory();
-    selectionHistoryRecorded = true;
-  }
+  if (!selectionHistoryRecorded) { recordHistory(); selectionHistoryRecorded = true; }
 });
-
 drawCanvas.addEventListener("pointerdown", (e) => {
   if ((tool !== "select" && tool !== "lasso") || playTimer || activeProjectIsCommunity) return;
   if (!layers[activeLayer]?.visible) return;
   const pos = getCanvasCoords(e);
-
-  if (
-    selState === "selected" &&
-    pos.x >= selRect.x && pos.x <= selRect.x + selRect.w &&
-    pos.y >= selRect.y && pos.y <= selRect.y + selRect.h
-  ) {
-    recordHistory();
-    selState = "moving";
-    selectionHistoryRecorded = true;
+  if (selState === "selected" && pos.x >= selRect.x && pos.x <= selRect.x + selRect.w && pos.y >= selRect.y && pos.y <= selRect.y + selRect.h) {
+    recordHistory(); selState = "moving"; selectionHistoryRecorded = true;
     dragStart = { x: pos.x - selRect.x, y: pos.y - selRect.y };
     if (selectionMode === "lasso" && lassoPoints.length >= 3) clearLassoOverlay();
     return;
   }
-
   commitSelection();
-  if (tool === "lasso") {
-    selectionMode = "lasso";
-    selState = "selecting";
-    lassoPoints = [pos];
-    drawLassoPathOverlay(lassoPoints, false);
-  } else {
-    selectionMode = "box";
-    selState = "selecting";
-    dragStart = pos;
-    selRect = { x: pos.x, y: pos.y, w: 0, h: 0 };
-    updateBoxUI();
-    if (selectionBox) selectionBox.hidden = false;
-  }
+  if (tool === "lasso") { selectionMode = "lasso"; selState = "selecting"; lassoPoints = [pos]; drawLassoPathOverlay(lassoPoints, false); }
+  else { selectionMode = "box"; selState = "selecting"; dragStart = pos; selRect = { x: pos.x, y: pos.y, w: 0, h: 0 }; updateBoxUI(); if (selectionBox) selectionBox.hidden = false; }
 });
-
 window.addEventListener("pointermove", (e) => {
   if (tool !== "select" && tool !== "lasso") return;
   const pos = getCanvasCoords(e);
-
   if (selState === "selecting") {
     if (selectionMode === "lasso") {
       const last = lassoPoints[lassoPoints.length - 1];
-      if (!last || Math.hypot(pos.x - last.x, pos.y - last.y) >= 2) {
-        lassoPoints.push(pos);
-        drawLassoPathOverlay(lassoPoints, false);
-      }
+      if (!last || Math.hypot(pos.x - last.x, pos.y - last.y) >= 2) { lassoPoints.push(pos); drawLassoPathOverlay(lassoPoints, false); }
     } else {
-      selRect.x = Math.min(dragStart.x, pos.x);
-      selRect.y = Math.min(dragStart.y, pos.y);
-      selRect.w = Math.abs(pos.x - dragStart.x);
-      selRect.h = Math.abs(pos.y - dragStart.y);
+      selRect.x = Math.min(dragStart.x, pos.x); selRect.y = Math.min(dragStart.y, pos.y);
+      selRect.w = Math.abs(pos.x - dragStart.x); selRect.h = Math.abs(pos.y - dragStart.y);
       updateBoxUI();
     }
   } else if (selState === "resizing" && activeHandle && resizeStartRect && resizeStartPos) {
-    const dx = pos.x - resizeStartPos.x;
-    const dy = pos.y - resizeStartPos.y;
-    const minSize = 6;
+    const dx = pos.x - resizeStartPos.x; const dy = pos.y - resizeStartPos.y; const minSize = 6;
     let { x, y, w, h } = resizeStartRect;
     if (activeHandle.includes("e")) w = Math.max(minSize, resizeStartRect.w + dx);
     if (activeHandle.includes("s")) h = Math.max(minSize, resizeStartRect.h + dy);
-    if (activeHandle.includes("w")) {
-      const nextW = Math.max(minSize, resizeStartRect.w - dx);
-      x = resizeStartRect.x + (resizeStartRect.w - nextW);
-      w = nextW;
-    }
-    if (activeHandle.includes("n")) {
-      const nextH = Math.max(minSize, resizeStartRect.h - dy);
-      y = resizeStartRect.y + (resizeStartRect.h - nextH);
-      h = nextH;
-    }
+    if (activeHandle.includes("w")) { const nw = Math.max(minSize, resizeStartRect.w - dx); x = resizeStartRect.x + (resizeStartRect.w - nw); w = nw; }
+    if (activeHandle.includes("n")) { const nh = Math.max(minSize, resizeStartRect.h - dy); y = resizeStartRect.y + (resizeStartRect.h - nh); h = nh; }
     selRect = { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
     updateBoxUI();
     if (selectionMode === "lasso" && resizeStartLassoPoints && resizeStartRect.w > 0 && resizeStartRect.h > 0) {
-      lassoPoints = resizeStartLassoPoints.map((pt) => ({
-        x: selRect.x + ((pt.x - resizeStartRect.x) / resizeStartRect.w) * selRect.w,
-        y: selRect.y + ((pt.y - resizeStartRect.y) / resizeStartRect.h) * selRect.h
-      }));
+      lassoPoints = resizeStartLassoPoints.map((pt) => ({ x: selRect.x + ((pt.x - resizeStartRect.x) / resizeStartRect.w) * selRect.w, y: selRect.y + ((pt.y - resizeStartRect.y) / resizeStartRect.h) * selRect.h }));
       drawLassoPathOverlay(lassoPoints, true);
     }
-    layerWorkCtx.save();
-    layerWorkCtx.globalCompositeOperation = "source-over";
+    layerWorkCtx.save(); layerWorkCtx.globalCompositeOperation = "source-over";
     if (baseImageData) layerWorkCtx.putImageData(baseImageData, 0, 0);
     layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y, selRect.w, selRect.h);
-    layerWorkCtx.restore();
-    compositeActiveCanvasWithWork(currentFrame);
+    layerWorkCtx.restore(); compositeActiveCanvasWithWork(currentFrame);
   } else if (selState === "moving") {
-    if (!selectionHistoryRecorded) {
-      recordHistory();
-      selectionHistoryRecorded = true;
-    }
-    const dx = pos.x - dragStart.x - selRect.x;
-    const dy = pos.y - dragStart.y - selRect.y;
-    selRect.x = pos.x - dragStart.x;
-    selRect.y = pos.y - dragStart.y;
+    if (!selectionHistoryRecorded) { recordHistory(); selectionHistoryRecorded = true; }
+    const dx = pos.x - dragStart.x - selRect.x; const dy = pos.y - dragStart.y - selRect.y;
+    selRect.x = pos.x - dragStart.x; selRect.y = pos.y - dragStart.y;
     updateBoxUI();
     if (selectionMode === "lasso" && lassoPoints.length >= 3) {
       lassoPoints = lassoPoints.map((pt) => ({ x: pt.x + dx, y: pt.y + dy }));
       drawLassoPathOverlay(lassoPoints, true);
     }
-    layerWorkCtx.save();
-    layerWorkCtx.globalCompositeOperation = "source-over";
+    layerWorkCtx.save(); layerWorkCtx.globalCompositeOperation = "source-over";
     if (baseImageData) layerWorkCtx.putImageData(baseImageData, 0, 0);
     layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y, selRect.w, selRect.h);
-    layerWorkCtx.restore();
-    compositeActiveCanvasWithWork(currentFrame);
+    layerWorkCtx.restore(); compositeActiveCanvasWithWork(currentFrame);
   }
 });
-
 window.addEventListener("pointerup", () => {
   if (tool !== "select" && tool !== "lasso") return;
-
   if (selState === "selecting") {
     if (selectionMode === "lasso") {
       if (lassoPoints.length < 3) { commitSelection(); return; }
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const pt of lassoPoints) {
-        if (pt.x < minX) minX = pt.x;
-        if (pt.y < minY) minY = pt.y;
-        if (pt.x > maxX) maxX = pt.x;
-        if (pt.y > maxY) maxY = pt.y;
-      }
-      const x0 = Math.max(0, Math.floor(minX));
-      const y0 = Math.max(0, Math.floor(minY));
-      const x1 = Math.min(layerWorkCanvas.width, Math.ceil(maxX));
-      const y1 = Math.min(layerWorkCanvas.height, Math.ceil(maxY));
-      const w = x1 - x0;
-      const h = y1 - y0;
+      for (const pt of lassoPoints) { if (pt.x < minX) minX = pt.x; if (pt.y < minY) minY = pt.y; if (pt.x > maxX) maxX = pt.x; if (pt.y > maxY) maxY = pt.y; }
+      const x0 = Math.max(0, Math.floor(minX)), y0 = Math.max(0, Math.floor(minY));
+      const x1 = Math.min(layerWorkCanvas.width, Math.ceil(maxX)), y1 = Math.min(layerWorkCanvas.height, Math.ceil(maxY));
+      const w = x1 - x0, h = y1 - y0;
       if (w < 3 || h < 3) { commitSelection(); return; }
-
       renderActiveLayerWorkCanvas(currentFrame, activeLayer);
-      if (!lassoMaskCanvas) {
-        lassoMaskCanvas = document.createElement("canvas");
-        lassoMaskCtx = lassoMaskCanvas.getContext("2d");
-      }
-      lassoMaskCanvas.width = layerWorkCanvas.width;
-      lassoMaskCanvas.height = layerWorkCanvas.height;
+      if (!lassoMaskCanvas) { lassoMaskCanvas = document.createElement("canvas"); lassoMaskCtx = lassoMaskCanvas.getContext("2d"); }
+      lassoMaskCanvas.width = layerWorkCanvas.width; lassoMaskCanvas.height = layerWorkCanvas.height;
       lassoMaskCtx.clearRect(0, 0, lassoMaskCanvas.width, lassoMaskCanvas.height);
-      lassoMaskCtx.save();
-      lassoMaskCtx.beginPath();
-      lassoMaskCtx.moveTo(lassoPoints[0].x, lassoPoints[0].y);
+      lassoMaskCtx.save(); lassoMaskCtx.beginPath(); lassoMaskCtx.moveTo(lassoPoints[0].x, lassoPoints[0].y);
       for (let i = 1; i < lassoPoints.length; i++) lassoMaskCtx.lineTo(lassoPoints[i].x, lassoPoints[i].y);
-      lassoMaskCtx.closePath();
-      lassoMaskCtx.fillStyle = "#000000";
-      lassoMaskCtx.fill();
-      lassoMaskCtx.restore();
-
-      const tempClipCanvas = document.createElement("canvas");
-      tempClipCanvas.width = layerWorkCanvas.width;
-      tempClipCanvas.height = layerWorkCanvas.height;
-      const tempClipCtx = tempClipCanvas.getContext("2d");
-      tempClipCtx.drawImage(layerWorkCanvas, 0, 0);
-      tempClipCtx.globalCompositeOperation = "destination-in";
-      tempClipCtx.drawImage(lassoMaskCanvas, 0, 0);
-
-      floatCanvas.width = w;
-      floatCanvas.height = h;
-      floatCtx.clearRect(0, 0, w, h);
+      lassoMaskCtx.closePath(); lassoMaskCtx.fillStyle = "#000000"; lassoMaskCtx.fill(); lassoMaskCtx.restore();
+      const tempClipCanvas = document.createElement("canvas"); tempClipCanvas.width = layerWorkCanvas.width; tempClipCanvas.height = layerWorkCanvas.height;
+      const tempClipCtx = tempClipCanvas.getContext("2d"); tempClipCtx.drawImage(layerWorkCanvas, 0, 0);
+      tempClipCtx.globalCompositeOperation = "destination-in"; tempClipCtx.drawImage(lassoMaskCanvas, 0, 0);
+      floatCanvas.width = w; floatCanvas.height = h; floatCtx.clearRect(0, 0, w, h);
       floatCtx.drawImage(tempClipCanvas, x0, y0, w, h, 0, 0, w, h);
-
-      layerWorkCtx.save();
-      layerWorkCtx.globalCompositeOperation = "destination-out";
-      layerWorkCtx.drawImage(lassoMaskCanvas, 0, 0);
-      layerWorkCtx.restore();
+      layerWorkCtx.save(); layerWorkCtx.globalCompositeOperation = "destination-out"; layerWorkCtx.drawImage(lassoMaskCanvas, 0, 0); layerWorkCtx.restore();
       baseImageData = layerWorkCtx.getImageData(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
-
-      layerWorkCtx.save();
-      layerWorkCtx.globalCompositeOperation = "source-over";
-      layerWorkCtx.drawImage(floatCanvas, x0, y0);
-      layerWorkCtx.restore();
+      layerWorkCtx.save(); layerWorkCtx.globalCompositeOperation = "source-over"; layerWorkCtx.drawImage(floatCanvas, x0, y0); layerWorkCtx.restore();
       compositeActiveCanvasWithWork(currentFrame);
-
-      selRect = { x: x0, y: y0, w, h };
-      updateBoxUI();
-      if (selectionBox) {
-        selectionBox.hidden = false;
-        selectionBox.classList.add("ready-to-move");
-      }
-      drawLassoPathOverlay(lassoPoints, true);
-      selState = "selected";
-      return;
+      selRect = { x: x0, y: y0, w, h }; updateBoxUI();
+      if (selectionBox) { selectionBox.hidden = false; selectionBox.classList.add("ready-to-move"); }
+      drawLassoPathOverlay(lassoPoints, true); selState = "selected"; return;
     }
-
     if (selRect.w < 3 || selRect.h < 3) { commitSelection(); return; }
     renderActiveLayerWorkCanvas(currentFrame, activeLayer);
-    floatCanvas.width = selRect.w;
-    floatCanvas.height = selRect.h;
+    floatCanvas.width = selRect.w; floatCanvas.height = selRect.h;
     floatCtx.putImageData(layerWorkCtx.getImageData(selRect.x, selRect.y, selRect.w, selRect.h), 0, 0);
     layerWorkCtx.clearRect(selRect.x, selRect.y, selRect.w, selRect.h);
     baseImageData = layerWorkCtx.getImageData(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
     layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y);
     compositeActiveCanvasWithWork(currentFrame);
-    selState = "selected";
-    selectionBox?.classList.add("ready-to-move");
+    selState = "selected"; selectionBox?.classList.add("ready-to-move");
   } else if (selState === "moving" || selState === "resizing") {
-    activeHandle = null;
-    resizeStartRect = null;
-    resizeStartPos = null;
-    resizeStartLassoPoints = null;
+    activeHandle = null; resizeStartRect = null; resizeStartPos = null; resizeStartLassoPoints = null;
     selState = "selected";
     frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
     frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
-    saveCurrentFrame();
-    updateSingleThumbnail(currentFrame);
+    saveCurrentFrame(); updateSingleThumbnail(currentFrame);
   }
 });
 
-// --- 2. Layers & Timeline ---
+// --- Layers & Timeline ---
 function addLayer(customName) {
   if (playTimer || activeProjectIsCommunity) return;
-  commitSelection();
-  saveCurrentFrame();
-  recordHistory();
+  commitSelection(); saveCurrentFrame(); recordHistory();
   layers.push({ name: customName || `Layer ${layers.length + 1}`, visible: true });
-  frames.forEach((frameLayers, idx) => {
-    const normalized = ensureFrameHasAllLayers(frameLayers);
-    normalized[layers.length - 1] = blankImageData();
-    frames[idx] = normalized;
-  });
-  activeLayer = layers.length - 1;
-  loadFrame(currentFrame, true);
-  scheduleProjectSave();
+  frames.forEach((fl, idx) => { const n = ensureFrameHasAllLayers(fl); n[layers.length - 1] = blankImageData(); frames[idx] = n; });
+  activeLayer = layers.length - 1; loadFrame(currentFrame, true); scheduleProjectSave();
 }
-
 function selectLayer(index) {
   if (playTimer || index < 0 || index >= layers.length) return;
-  commitSelection();
-  saveCurrentFrame();
-  activeLayer = index;
-  renderActiveLayerWorkCanvas(currentFrame, activeLayer);
-  renderLayerBar();
+  commitSelection(); saveCurrentFrame(); activeLayer = index; renderActiveLayerWorkCanvas(currentFrame, activeLayer); renderLayerBar();
 }
-
 function toggleLayerVisibility(index) {
   if (playTimer || index < 0 || index >= layers.length) return;
-  commitSelection();
-  saveCurrentFrame();
-  recordHistory();
-  layers[index].visible = !layers[index].visible;
-  loadFrame(currentFrame, true);
-  scheduleProjectSave();
+  commitSelection(); saveCurrentFrame(); recordHistory(); layers[index].visible = !layers[index].visible; loadFrame(currentFrame, true); scheduleProjectSave();
 }
-
 function drawSingleLayerThumb(thumbCanvas, imgData) {
-  const tCtx = thumbCanvas.getContext("2d");
-  tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
-  if (!imgData) return;
-  helperCtx.putImageData(imgData, 0, 0);
-  tCtx.drawImage(helperCanvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
+  const tCtx = thumbCanvas.getContext("2d"); tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+  if (!imgData) return; helperCtx.putImageData(imgData, 0, 0); tCtx.drawImage(helperCanvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
 }
-
 function startRenameLayer(index) {
   if (playTimer || activeProjectIsCommunity || index < 0 || index >= layers.length) return;
-  commitSelection();
-  saveCurrentFrame();
-  renamingLayerIndex = index;
-  renderLayerBar();
+  commitSelection(); saveCurrentFrame(); renamingLayerIndex = index; renderLayerBar();
   const input = layerTimelineBar?.querySelector(`.layer-rename-input[data-layer-index="${index}"]`);
   if (input) { input.focus(); input.select(); }
 }
-
 function finishRenameLayer(index, nextValue, commit = true) {
   if (renamingLayerIndex !== index) return;
   renamingLayerIndex = null;
   if (commit && index >= 0 && index < layers.length) {
     const trimmed = String(nextValue ?? "").trim();
-    if (trimmed && trimmed !== layers[index].name) {
-      recordHistory();
-      layers[index].name = trimmed;
-      scheduleProjectSave();
-    }
+    if (trimmed && trimmed !== layers[index].name) { recordHistory(); layers[index].name = trimmed; scheduleProjectSave(); }
   }
   renderLayerBar();
 }
-
 function renderLayerBar() {
   if (!layerTimelineBar) return;
   layerTimelineBar.innerHTML = "";
-  const grid = document.createElement("div");
-  grid.className = "layer-frame-grid";
+  const grid = document.createElement("div"); grid.className = "layer-frame-grid";
   const safeLayers = Array.isArray(layers) && layers.length > 0 ? layers : [{ name: "Layer 1", visible: true }];
-
   safeLayers.forEach((layer, layerIdx) => {
-    const row = document.createElement("div");
-    row.className = "layer-grid-row";
-
+    const row = document.createElement("div"); row.className = "layer-grid-row";
     const labelCard = document.createElement("div");
     labelCard.className = "layer-label-card" + (layerIdx === activeLayer ? " active" : "") + (layer.visible === false ? " hidden-layer" : "");
-
     if (renamingLayerIndex === layerIdx) {
       const renameInput = document.createElement("input");
-      renameInput.type = "text";
-      renameInput.className = "layer-rename-input";
-      renameInput.dataset.layerIndex = String(layerIdx);
-      renameInput.value = layer.name || `Layer ${layerIdx + 1}`;
-      renameInput.maxLength = 32;
+      renameInput.type = "text"; renameInput.className = "layer-rename-input"; renameInput.dataset.layerIndex = String(layerIdx);
+      renameInput.value = layer.name || `Layer ${layerIdx + 1}`; renameInput.maxLength = 32;
       renameInput.onkeydown = (e) => {
         e.stopPropagation();
         if (e.key === "Enter") { e.preventDefault(); finishRenameLayer(layerIdx, renameInput.value, true); }
@@ -932,115 +671,54 @@ function renderLayerBar() {
       labelCard.appendChild(renameInput);
     } else {
       const selectBtnChip = document.createElement("button");
-      selectBtnChip.type = "button";
-      selectBtnChip.className = "layer-label-select";
+      selectBtnChip.type = "button"; selectBtnChip.className = "layer-label-select";
       selectBtnChip.textContent = (layer.name || `Layer ${layerIdx + 1}`).toLowerCase();
       selectBtnChip.onclick = () => selectLayer(layerIdx);
       selectBtnChip.ondblclick = (e) => { e.stopPropagation(); startRenameLayer(layerIdx); };
       labelCard.appendChild(selectBtnChip);
     }
-
     const renameBtn = document.createElement("button");
-    renameBtn.type = "button";
-    renameBtn.className = "layer-label-rename";
-    renameBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+    renameBtn.type = "button"; renameBtn.className = "layer-label-rename"; renameBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
     renameBtn.disabled = Boolean(playTimer) || activeProjectIsCommunity;
     renameBtn.onclick = (e) => { e.stopPropagation(); startRenameLayer(layerIdx); };
-
     const visBtn = document.createElement("button");
-    visBtn.type = "button";
-    visBtn.className = "layer-label-vis";
+    visBtn.type = "button"; visBtn.className = "layer-label-vis";
     visBtn.innerHTML = layer.visible !== false ? '<i class="fa-solid fa-eye"></i>' : '<i class="fa-solid fa-eye-slash"></i>';
     visBtn.onclick = (e) => { e.stopPropagation(); toggleLayerVisibility(layerIdx); };
-
-    labelCard.append(renameBtn, visBtn);
-    row.appendChild(labelCard);
-
+    labelCard.append(renameBtn, visBtn); row.appendChild(labelCard);
     frames.forEach((frameLayers, frameIdx) => {
       const normalized = ensureFrameHasAllLayers(frameLayers);
       const cell = document.createElement("button");
       cell.type = "button";
       cell.className = "layer-frame-cell" + (frameIdx === currentFrame ? " active-frame" : "") + (frameIdx === currentFrame && layerIdx === activeLayer ? " active-cell" : "");
-      cell.dataset.frameIndex = String(frameIdx);
-      cell.dataset.layerIndex = String(layerIdx);
-      const thumb = document.createElement("canvas");
-      thumb.width = 104;
-      thumb.height = 62;
-      drawSingleLayerThumb(thumb, normalized[layerIdx]);
-      cell.appendChild(thumb);
-      cell.onclick = () => {
-        if (playTimer) return;
-        commitSelection();
-        saveCurrentFrame();
-        activeLayer = layerIdx;
-        loadFrame(frameIdx, true);
-      };
+      cell.dataset.frameIndex = String(frameIdx); cell.dataset.layerIndex = String(layerIdx);
+      const thumb = document.createElement("canvas"); thumb.width = 104; thumb.height = 62;
+      drawSingleLayerThumb(thumb, normalized[layerIdx]); cell.appendChild(thumb);
+      cell.onclick = () => { if (playTimer) return; commitSelection(); saveCurrentFrame(); activeLayer = layerIdx; loadFrame(frameIdx, true); };
       row.appendChild(cell);
     });
-
     if (layerIdx === safeLayers.length - 1) {
       const addFrameCell = document.createElement("button");
-      addFrameCell.type = "button";
-      addFrameCell.className = "grid-add-frame-btn";
-      addFrameCell.textContent = "+";
+      addFrameCell.type = "button"; addFrameCell.className = "grid-add-frame-btn"; addFrameCell.textContent = "+";
       addFrameCell.disabled = Boolean(playTimer) || activeProjectIsCommunity;
-      addFrameCell.onclick = () => addBlankFrame();
-      row.appendChild(addFrameCell);
+      addFrameCell.onclick = () => addBlankFrame(); row.appendChild(addFrameCell);
     }
     grid.appendChild(row);
   });
-
-  const footerRow = document.createElement("div");
-  footerRow.className = "layer-grid-footer";
+  const footerRow = document.createElement("div"); footerRow.className = "layer-grid-footer";
   const addLayerChipBtn = document.createElement("button");
-  addLayerChipBtn.type = "button";
-  addLayerChipBtn.id = "addLayerBtn";
-  addLayerChipBtn.className = "layer-add-btn";
-  addLayerChipBtn.textContent = "+";
-  addLayerChipBtn.disabled = Boolean(playTimer) || activeProjectIsCommunity;
-  addLayerChipBtn.onclick = () => addLayer();
-  footerRow.appendChild(addLayerChipBtn);
-  grid.appendChild(footerRow);
+  addLayerChipBtn.type = "button"; addLayerChipBtn.id = "addLayerBtn"; addLayerChipBtn.className = "layer-add-btn";
+  addLayerChipBtn.textContent = "+"; addLayerChipBtn.disabled = Boolean(playTimer) || activeProjectIsCommunity;
+  addLayerChipBtn.onclick = () => addLayer(); footerRow.appendChild(addLayerChipBtn); grid.appendChild(footerRow);
   layerTimelineBar.appendChild(grid);
 }
-
 function saveCurrentFrame() {
   if (!frames[currentFrame]) frames[currentFrame] = createFrameLayers();
   frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
   scheduleProjectSave();
 }
-
-function renderTimeline() {
-  renderLayerBar();
-  if (!timelineStrip || timelineStrip.hidden) return;
-  timelineStrip.innerHTML = "";
-  frames.forEach((frameLayers, index) => {
-    const card = document.createElement("div");
-    card.className = "frame-card" + (index === currentFrame ? " active" : "");
-    card.dataset.index = index;
-    const thumb = document.createElement("canvas");
-    thumb.width = 104;
-    thumb.height = 62;
-    drawThumbImage(thumb, frameLayers);
-    const badge = document.createElement("span");
-    badge.className = "frame-number";
-    badge.textContent = index + 1;
-    card.append(thumb, badge);
-    card.onclick = () => {
-      if (playTimer) return;
-      commitSelection();
-      saveCurrentFrame();
-      loadFrame(index);
-    };
-    timelineStrip.appendChild(card);
-  });
-}
-
+function renderTimeline() { renderLayerBar(); }
 function updateSingleThumbnail(index) {
-  if (timelineStrip) {
-    const card = timelineStrip.querySelector(`.frame-card[data-index="${index}"]`);
-    if (card) drawThumbImage(card.querySelector("canvas"), frames[index]);
-  }
   if (layerTimelineBar && frames[index]) {
     const normalized = ensureFrameHasAllLayers(frames[index]);
     layerTimelineBar.querySelectorAll(`.layer-frame-cell[data-frame-index="${index}"]`).forEach((cell) => {
@@ -1050,14 +728,6 @@ function updateSingleThumbnail(index) {
     });
   }
 }
-
-function drawThumbImage(thumbCanvas, frameLayers) {
-  const tCtx = thumbCanvas.getContext("2d");
-  compositeFrame(helperCtx, frameLayers);
-  tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
-  tCtx.drawImage(helperCanvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
-}
-
 function loadFrame(index, rebuildStrip = false) {
   currentFrame = Math.min(Math.max(0, index), frames.length - 1);
   frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
@@ -1067,16 +737,14 @@ function loadFrame(index, rebuildStrip = false) {
   if (onionEnabled && currentFrame > 0 && !playTimer) compositeFrame(onionCtx, frames[currentFrame - 1]);
   const frameIndicator = document.getElementById("frameIndicator");
   if (frameIndicator) frameIndicator.textContent = `Frame ${currentFrame + 1} / ${frames.length}`;
-  if (rebuildStrip) renderTimeline();
-  else renderLayerBar();
+  if (rebuildStrip) renderTimeline(); else renderLayerBar();
 }
 
-// --- 3. Timeline & Tool Actions ---
+// --- Tools, Playback & Cursor ---
 function updatePenStabilizerUI() {
   if (penStabilizerControl) penStabilizerControl.hidden = tool !== "pen";
   if (penStabilizerValue && penStabilizerInput) penStabilizerValue.textContent = `${Number(penStabilizerInput.value) || 0}%`;
 }
-
 function setTool(selected) {
   tool = selected;
   document.getElementById("penBtn")?.classList.toggle("active", tool === "pen");
@@ -1085,20 +753,15 @@ function setTool(selected) {
   lassoBtn?.classList.toggle("active", tool === "lasso");
   updatePenStabilizerUI();
 }
-
 penStabilizerInput?.addEventListener("input", updatePenStabilizerUI);
 updatePenStabilizerUI();
 
 function addBlankFrame() {
   if (playTimer || activeProjectIsCommunity) return;
-  commitSelection();
-  saveCurrentFrame();
-  recordHistory();
+  commitSelection(); saveCurrentFrame(); recordHistory();
   frames.splice(currentFrame + 1, 0, createFrameLayers());
-  loadFrame(currentFrame + 1, true);
-  scheduleProjectSave();
+  loadFrame(currentFrame + 1, true); scheduleProjectSave();
 }
-
 document.getElementById("penBtn")?.addEventListener("click", () => { commitSelection(); setTool("pen"); });
 document.getElementById("eraserBtn")?.addEventListener("click", () => { commitSelection(); setTool("eraser"); });
 document.getElementById("onionBtn")?.addEventListener("click", (e) => {
@@ -1109,60 +772,34 @@ document.getElementById("onionBtn")?.addEventListener("click", (e) => {
 });
 document.getElementById("clearBtn")?.addEventListener("click", () => {
   if (playTimer || activeProjectIsCommunity) return;
-  commitSelection();
-  saveCurrentFrame();
-  recordHistory();
+  commitSelection(); saveCurrentFrame(); recordHistory();
   frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
   frames[currentFrame][activeLayer] = blankImageData();
   renderActiveLayerWorkCanvas(currentFrame, activeLayer);
   compositeFrame(ctx, frames[currentFrame]);
-  saveCurrentFrame();
-  updateSingleThumbnail(currentFrame);
+  saveCurrentFrame(); updateSingleThumbnail(currentFrame);
 });
-document.getElementById("prevBtn")?.addEventListener("click", () => {
-  if (currentFrame > 0) { commitSelection(); saveCurrentFrame(); loadFrame(currentFrame - 1); }
-});
-document.getElementById("nextBtn")?.addEventListener("click", () => {
-  if (currentFrame < frames.length - 1) { commitSelection(); saveCurrentFrame(); loadFrame(currentFrame + 1); }
-});
+document.getElementById("prevBtn")?.addEventListener("click", () => { if (currentFrame > 0) { commitSelection(); saveCurrentFrame(); loadFrame(currentFrame - 1); } });
+document.getElementById("nextBtn")?.addEventListener("click", () => { if (currentFrame < frames.length - 1) { commitSelection(); saveCurrentFrame(); loadFrame(currentFrame + 1); } });
 document.getElementById("dupFrameBtn")?.addEventListener("click", () => {
   if (playTimer || activeProjectIsCommunity) return;
-  commitSelection();
-  saveCurrentFrame();
-  recordHistory();
-  const copy = ensureFrameHasAllLayers(frames[currentFrame]).map((imgData) => cloneImageData(imgData));
-  frames.splice(currentFrame + 1, 0, copy);
-  loadFrame(currentFrame + 1, true);
-  scheduleProjectSave();
+  commitSelection(); saveCurrentFrame(); recordHistory();
+  frames.splice(currentFrame + 1, 0, ensureFrameHasAllLayers(frames[currentFrame]).map((imgData) => cloneImageData(imgData)));
+  loadFrame(currentFrame + 1, true); scheduleProjectSave();
 });
 document.getElementById("delFrameBtn")?.addEventListener("click", () => {
   if (playTimer || frames.length === 1 || activeProjectIsCommunity) return;
-  commitSelection();
-  saveCurrentFrame();
-  recordHistory();
-  frames.splice(currentFrame, 1);
-  loadFrame(Math.max(0, currentFrame - 1), true);
-  scheduleProjectSave();
+  commitSelection(); saveCurrentFrame(); recordHistory();
+  frames.splice(currentFrame, 1); loadFrame(Math.max(0, currentFrame - 1), true); scheduleProjectSave();
 });
-
-// --- 4. Playback Loop ---
 document.getElementById("playBtn")?.addEventListener("click", (e) => {
   if (playTimer) {
-    clearInterval(playTimer);
-    playTimer = null;
-    bgAudio?.pause();
-    e.target.textContent = "Play";
-    loadFrame(currentFrame);
-    updateHistoryButtons();
+    clearInterval(playTimer); playTimer = null; bgAudio?.pause();
+    e.target.textContent = "Play"; loadFrame(currentFrame); updateHistoryButtons();
   } else {
-    commitSelection();
-    saveCurrentFrame();
-    onionCtx.clearRect(0, 0, onionCanvas.width, onionCanvas.height);
+    commitSelection(); saveCurrentFrame(); onionCtx.clearRect(0, 0, onionCanvas.width, onionCanvas.height);
     e.target.textContent = "Stop";
-    if (bgAudio?.src) {
-      if (bgAudio.ended) bgAudio.currentTime = 0;
-      bgAudio.play().catch(() => {});
-    }
+    if (bgAudio?.src) { if (bgAudio.ended) bgAudio.currentTime = 0; bgAudio.play().catch(() => {}); }
     const fps = Math.max(1, Number(document.getElementById("fpsInput")?.value) || 12);
     playTimer = setInterval(() => loadFrame((currentFrame + 1) % frames.length), 1000 / fps);
     updateHistoryButtons();
@@ -1172,7 +809,6 @@ document.getElementById("playBtn")?.addEventListener("click", (e) => {
 renderTimeline();
 updateHistoryButtons();
 
-// --- 5. Brush Cursor Ring ---
 function updateBrushCursor(e) {
   if (!brushCursor || !brushSizeInput) return;
   if (playTimer || activeProjectIsCommunity) { brushCursor.hidden = true; return; }
@@ -1181,25 +817,19 @@ function updateBrushCursor(e) {
   const diameter = (tool === "select" || tool === "lasso") ? 18 : Math.max(2, Number(brushSizeInput.value) * scale);
   brushCursor.style.width = `${diameter}px`;
   brushCursor.style.height = `${diameter}px`;
-  if (e) {
-    brushCursor.style.left = `${e.clientX - rect.left}px`;
-    brushCursor.style.top = `${e.clientY - rect.top}px`;
-  }
+  if (e) { brushCursor.style.left = `${e.clientX - rect.left}px`; brushCursor.style.top = `${e.clientY - rect.top}px`; }
   brushCursor.style.backgroundColor = tool === "eraser" ? "rgba(255, 255, 255, 0.35)" : "transparent";
   brushCursor.hidden = false;
 }
-
 drawCanvas.addEventListener("pointerenter", updateBrushCursor);
 drawCanvas.addEventListener("pointermove", updateBrushCursor);
 brushSizeInput?.addEventListener("input", () => updateBrushCursor());
 drawCanvas.addEventListener("wheel", (e) => {
-  if (!brushSizeInput) return;
-  e.preventDefault();
+  if (!brushSizeInput) return; e.preventDefault();
   brushSizeInput.value = Math.min(30, Math.max(1, Number(brushSizeInput.value) + (e.deltaY < 0 ? 1 : -1)));
   updateBrushCursor(e);
 }, { passive: false });
-
-// --- 6. Export Animation ---
+// --- Export Animation ---
 const FFMPEG_VERSION = "0.12.10";
 const FFMPEG_UTIL_VERSION = "0.12.2";
 const FFMPEG_CORE_VERSION = "0.12.10";
@@ -1213,7 +843,6 @@ const exportFormats = {
   mkv: { extension: "mkv", mimeType: "video/x-matroska", muxer: "matroska" },
   avi: { extension: "avi", mimeType: "video/x-msvideo", muxer: "avi" }
 };
-
 let ffmpegInstance = null;
 let ffmpegLoadPromise = null;
 let isExporting = false;
@@ -1236,12 +865,7 @@ async function getFFmpeg() {
           coreURL: await toBlobURL(`${coreURL}/ffmpeg-core.js`, "text/javascript"),
           wasmURL: await toBlobURL(`${coreURL}/ffmpeg-core.wasm`, "application/wasm")
         });
-      } catch (error) {
-        ffmpeg.terminate();
-        throw error;
-      } finally {
-        URL.revokeObjectURL(classWorkerURL);
-      }
+      } catch (error) { ffmpeg.terminate(); throw error; } finally { URL.revokeObjectURL(classWorkerURL); }
       ffmpeg.on("progress", ({ progress }) => {
         if (isExporting && Number.isFinite(progress) && exportStatus) {
           exportStatus.textContent = `Encoding... ${Math.round(Math.min(1, progress) * 100)}%`;
@@ -1250,15 +874,8 @@ async function getFFmpeg() {
       return ffmpeg;
     })();
   }
-  try {
-    ffmpegInstance = await ffmpegLoadPromise;
-    return ffmpegInstance;
-  } catch (error) {
-    ffmpegLoadPromise = null;
-    throw error;
-  }
+  try { ffmpegInstance = await ffmpegLoadPromise; return ffmpegInstance; } catch (error) { ffmpegLoadPromise = null; throw error; }
 }
-
 function canvasToPngBytes(canvas) {
   return new Promise((resolve, reject) => {
     canvas.toBlob(async (blob) => {
@@ -1267,48 +884,38 @@ function canvasToPngBytes(canvas) {
     }, "image/png");
   });
 }
-
 function getExportDimensions(resolution) {
   const maxWidth = resolution === "source" ? drawCanvas.width : Number(resolution);
   const scale = Math.min(1, maxWidth / drawCanvas.width);
-  return {
-    width: Math.max(2, Math.floor(drawCanvas.width * scale / 2) * 2),
-    height: Math.max(2, Math.floor(drawCanvas.height * scale / 2) * 2)
-  };
+  return { width: Math.max(2, Math.floor(drawCanvas.width * scale / 2) * 2), height: Math.max(2, Math.floor(drawCanvas.height * scale / 2) * 2) };
 }
-
 function renderExportFrame(targetCtx, frameLayers, width, height) {
-  targetCtx.fillStyle = "#ffffff";
-  targetCtx.fillRect(0, 0, width, height);
-  compositeFrame(helperCtx, frameLayers);
-  targetCtx.drawImage(helperCanvas, 0, 0, width, height);
+  targetCtx.fillStyle = "#ffffff"; targetCtx.fillRect(0, 0, width, height);
+  compositeFrame(helperCtx, frameLayers); targetCtx.drawImage(helperCanvas, 0, 0, width, height);
 }
-
 async function encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps) {
-  const jobId = Date.now().toString(36);
-  const filesToClean = [];
+  const jobId = Date.now().toString(36); const filesToClean = [];
   const exportCanvas = document.createElement("canvas");
-  exportCanvas.width = dimensions.width;
-  exportCanvas.height = dimensions.height;
+  exportCanvas.width = dimensions.width; exportCanvas.height = dimensions.height;
   const exportCtx = exportCanvas.getContext("2d");
   const framePattern = `frame-${jobId}-%06d.png`;
   const outputPath = `animation-${jobId}.${format.extension}`;
   try {
-    for (let index = 0; index < frames.length; index++) {
-      if (exportStatus) exportStatus.textContent = `Preparing frames ${index + 1}/${frames.length}...`;
-      renderExportFrame(exportCtx, frames[index], exportCanvas.width, exportCanvas.height);
-      const framePath = `frame-${jobId}-${String(index).padStart(6, "0")}.png`;
+    for (let i = 0; i < frames.length; i++) {
+      if (exportStatus) exportStatus.textContent = `Preparing frames ${i + 1}/${frames.length}...`;
+      renderExportFrame(exportCtx, frames[i], exportCanvas.width, exportCanvas.height);
+      const framePath = `frame-${jobId}-${String(i).padStart(6, "0")}.png`;
       await ffmpeg.writeFile(framePath, await canvasToPngBytes(exportCanvas));
       filesToClean.push(framePath);
     }
     const args = ["-framerate", String(fps), "-start_number", "0", "-i", framePattern, "-frames:v", String(frames.length)];
     if (format.extension === "gif") {
-      args.push("-filter_complex", "[0:v]split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse", "-loop", "0", "-f", format.muxer, outputPath);
+      args.push("-filter_complex", "[0:v]split[s0][s1];[s0]palettegen[p];[s1]paletteuse", "-loop", "0", "-f", format.muxer, outputPath);
     } else {
-      const codecArguments = format.extension === "webm"
+      const codecArgs = format.extension === "webm"
         ? ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "0", "-crf", "32"]
         : format.extension === "avi" ? ["-c:v", "mpeg4", "-q:v", "5"] : ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "23"];
-      args.push("-pix_fmt", "yuv420p", ...codecArguments, "-f", format.muxer, outputPath);
+      args.push("-pix_fmt", "yuv420p", ...codecArgs, "-f", format.muxer, outputPath);
     }
     filesToClean.push(outputPath);
     if (exportStatus) exportStatus.textContent = "Encoding animation...";
@@ -1317,16 +924,12 @@ async function encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps) {
     const output = await ffmpeg.readFile(outputPath);
     return { blob: new Blob([output], { type: format.mimeType }), extension: format.extension, mimeType: format.mimeType };
   } finally {
-    for (const path of filesToClean) {
-      try { await ffmpeg.deleteFile(path); } catch (_) {}
-    }
+    for (const path of filesToClean) { try { await ffmpeg.deleteFile(path); } catch (_) {} }
   }
 }
-
 exportBtn?.addEventListener("click", () => {
   if (playTimer || isExporting || !exportDialog) return;
-  commitSelection();
-  saveCurrentFrame();
+  commitSelection(); saveCurrentFrame();
   if (exportStatus) { exportStatus.textContent = ""; delete exportStatus.dataset.error; }
   exportDialog.showModal();
 });
@@ -1335,28 +938,22 @@ confirmExportBtn?.addEventListener("click", async () => {
   if (isExporting || frames.length === 0 || !exportFormatInput || !exportResolutionInput) return;
   const format = exportFormats[exportFormatInput.value];
   if (!format) return;
-  isExporting = true;
-  confirmExportBtn.disabled = true;
+  isExporting = true; confirmExportBtn.disabled = true;
   try {
     const dimensions = getExportDimensions(exportResolutionInput.value);
     const fps = Math.min(60, Math.max(1, Number(document.getElementById("fpsInput")?.value) || 12));
     const ffmpeg = await getFFmpeg();
     const exported = await encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps);
     const url = URL.createObjectURL(exported.blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `animation.${exported.extension}`;
-    link.click();
+    const link = document.createElement("a"); link.href = url; link.download = `animation.${exported.extension}`; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     if (exportStatus) exportStatus.textContent = `Saved ${exported.extension.toUpperCase()}.`;
   } catch (error) {
     if (exportStatus) { exportStatus.textContent = `Export failed: ${error.message}`; exportStatus.dataset.error = "true"; }
-  } finally {
-    isExporting = false;
-    confirmExportBtn.disabled = false;
-  }
+  } finally { isExporting = false; confirmExportBtn.disabled = false; }
 });
-// --- 7. Project Import / Export & Audio ---
+
+// --- Project Import / Export & Audio ---
 function blobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -1365,85 +962,46 @@ function blobToDataUrl(blob) {
     reader.readAsDataURL(blob);
   });
 }
-
-function imageDataToDataUrl(imageData) {
-  helperCtx.putImageData(imageData, 0, 0);
-  return helperCanvas.toDataURL("image/png");
-}
-
-function frameLayersToDataUrl(frameLayers) {
-  compositeFrame(helperCtx, frameLayers);
-  return helperCanvas.toDataURL("image/png");
-}
-
+function imageDataToDataUrl(imageData) { helperCtx.putImageData(imageData, 0, 0); return helperCanvas.toDataURL("image/png"); }
+function frameLayersToDataUrl(frameLayers) { compositeFrame(helperCtx, frameLayers); return helperCanvas.toDataURL("image/png"); }
 async function createProjectFile() {
-  const projectFrames = frames.map((frameLayers) => frameLayersToDataUrl(frameLayers));
-  const serializedLayers = frames.map((frameLayers) =>
-    ensureFrameHasAllLayers(frameLayers).map((imgData) => imageDataToDataUrl(imgData))
-  );
-  const audio = bgAudio.src
-    ? {
-        name: bgAudioFileName,
-        data: await blobToDataUrl(await fetch(bgAudio.src).then((response) => response.blob()))
-      }
-    : null;
+  const projectFrames = frames.map((fl) => frameLayersToDataUrl(fl));
+  const serializedLayers = frames.map((fl) => ensureFrameHasAllLayers(fl).map((img) => imageDataToDataUrl(img)));
+  const audio = bgAudio.src ? { name: bgAudioFileName, data: await blobToDataUrl(await fetch(bgAudio.src).then((r) => r.blob())) } : null;
   return new Blob([JSON.stringify({
-    format: "astroproj",
-    version: 1,
-    width: drawCanvas.width,
-    height: drawCanvas.height,
+    format: "astroproj", version: 1, width: drawCanvas.width, height: drawCanvas.height,
     fps: Number(document.getElementById("fpsInput")?.value) || 12,
-    layers: cloneLayers(layers),
-    layerFrames: serializedLayers,
-    frames: projectFrames,
-    audio
+    layers: cloneLayers(layers), layerFrames: serializedLayers, frames: projectFrames, audio
   })], { type: "application/json" });
 }
-
 exportProjectBtn?.addEventListener("click", async () => {
-  if (playTimer) return;
-  commitSelection();
-  saveCurrentFrame();
+  if (playTimer) return; commitSelection(); saveCurrentFrame();
   try {
     const projectFile = await createProjectFile();
     const url = URL.createObjectURL(projectFile);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "animation.astroproj";
-    link.click();
+    const link = document.createElement("a"); link.href = url; link.download = "animation.astroproj"; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  } catch (error) {
-    alert(`Could not export project: ${error.message}`);
-  }
+  } catch (error) { alert(`Could not export project: ${error.message}`); }
 });
-
 function decodeProjectAudio(audio) {
   if (!audio || typeof audio.data !== "string") return null;
   const match = /^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(audio.data);
   if (!match) return null;
   try {
-    const mimeType = match[1] || "audio/mpeg";
     const binary = atob(match[2].replace(/\s+/g, ""));
-    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-    return new File([bytes], audio.name || "audio", { type: mimeType });
+    return new File([Uint8Array.from(binary, (c) => c.charCodeAt(0))], audio.name || "audio", { type: match[1] || "audio/mpeg" });
   } catch { return null; }
 }
-
 async function decodeProjectFrame(dataUrl) {
   if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) return blankImageData();
   try {
-    const image = new Image();
-    image.src = dataUrl;
-    await image.decode();
-    const frameCanvas = document.createElement("canvas");
-    frameCanvas.width = drawCanvas.width;
-    frameCanvas.height = drawCanvas.height;
-    const frameCtx = frameCanvas.getContext("2d", { willReadFrequently: true });
-    frameCtx.drawImage(image, 0, 0, drawCanvas.width, drawCanvas.height);
-    return frameCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+    const image = new Image(); image.src = dataUrl; await image.decode();
+    const fc = document.createElement("canvas"); fc.width = drawCanvas.width; fc.height = drawCanvas.height;
+    const fCtx = fc.getContext("2d", { willReadFrequently: true });
+    fCtx.drawImage(image, 0, 0, drawCanvas.width, drawCanvas.height);
+    return fCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
   } catch { return blankImageData(); }
 }
-
 async function parseProjectFile(file) {
   const rawText = typeof file === "string" ? file : await file.text();
   const project = JSON.parse(rawText);
@@ -1461,99 +1019,47 @@ async function parseProjectFile(file) {
     }));
   } else {
     const flatFrames = await Promise.all(rawFrames.map(decodeProjectFrame));
-    loadedFrames = flatFrames.map((imgData) => {
-      const frameLayers = parsedLayers.map(() => blankImageData());
-      frameLayers[0] = imgData;
-      return frameLayers;
-    });
+    loadedFrames = flatFrames.map((imgData) => { const fl = parsedLayers.map(() => blankImageData()); fl[0] = imgData; return fl; });
   }
   return { fps, layers: parsedLayers, frames: loadedFrames, audioFile: decodeProjectAudio(project.audio) };
 }
-
-importProjectBtn?.addEventListener("click", () => {
-  if (playTimer || activeProjectIsCommunity) return;
-  projectInput?.click();
-});
-
+importProjectBtn?.addEventListener("click", () => { if (!playTimer && !activeProjectIsCommunity) projectInput?.click(); });
 projectInput?.addEventListener("change", async () => {
-  const file = projectInput.files[0];
-  projectInput.value = "";
-  if (!file) return;
+  const file = projectInput.files[0]; projectInput.value = ""; if (!file) return;
   try {
     const project = await parseProjectFile(file);
-    commitSelection();
-    saveCurrentFrame();
-    layers = cloneLayers(project.layers);
-    activeLayer = 0;
-    frames = project.frames;
-    currentFrame = 0;
-    clearHistory();
-    const fpsInput = document.getElementById("fpsInput");
-    if (fpsInput) fpsInput.value = project.fps;
+    commitSelection(); saveCurrentFrame(); layers = cloneLayers(project.layers); activeLayer = 0;
+    frames = project.frames; currentFrame = 0; clearHistory();
+    const fpsInput = document.getElementById("fpsInput"); if (fpsInput) fpsInput.value = project.fps;
     loadFrame(0, true);
-    if (project.audioFile) await loadAudioFile(project.audioFile);
-    else clearAudioFile();
+    if (project.audioFile) await loadAudioFile(project.audioFile); else clearAudioFile();
     scheduleProjectSave();
-  } catch (error) {
-    alert(`Could not import project: ${error.message}`);
-  }
+  } catch (error) { alert(`Could not import project: ${error.message}`); }
 });
-
 audioUploadBtn?.addEventListener("click", () => audioInput?.click());
 bgAudio.addEventListener("ended", () => {
-  if (!playTimer) return;
-  clearInterval(playTimer);
-  playTimer = null;
-  const playBtnEl = document.getElementById("playBtn");
-  if (playBtnEl) playBtnEl.textContent = "Play";
-  drawWaveform(1);
-  updateHistoryButtons();
+  if (!playTimer) return; clearInterval(playTimer); playTimer = null;
+  const playBtnEl = document.getElementById("playBtn"); if (playBtnEl) playBtnEl.textContent = "Play";
+  drawWaveform(1); updateHistoryButtons();
 });
-
 async function loadAudioFile(file) {
-  bgAudio.pause();
-  if (bgAudioUrl) URL.revokeObjectURL(bgAudioUrl);
-  bgAudioUrl = URL.createObjectURL(file);
-  bgAudio.currentTime = 0;
-  bgAudio.src = bgAudioUrl;
-  bgAudioFileName = file.name;
-  if (audioFileName) audioFileName.textContent = file.name;
-  decodedAudioBuffer = null;
-  wavePeaks = [];
-  drawWaveform(0);
+  bgAudio.pause(); if (bgAudioUrl) URL.revokeObjectURL(bgAudioUrl);
+  bgAudioUrl = URL.createObjectURL(file); bgAudio.currentTime = 0; bgAudio.src = bgAudioUrl; bgAudioFileName = file.name;
+  if (audioFileName) audioFileName.textContent = file.name; decodedAudioBuffer = null; wavePeaks = []; drawWaveform(0);
   try {
     const arrayBuffer = await file.arrayBuffer();
     const tempCtx = new (window.AudioContext || window.webkitAudioContext)();
-    let audioBuffer;
-    try { audioBuffer = await tempCtx.decodeAudioData(arrayBuffer); } finally { await tempCtx.close(); }
-    decodedAudioBuffer = audioBuffer;
-    extractPeaks(audioBuffer);
-    drawWaveform(0);
-  } catch {
-    if (audioFileName) audioFileName.textContent = `${file.name} (could not decode)`;
-  }
+    let audioBuffer; try { audioBuffer = await tempCtx.decodeAudioData(arrayBuffer); } finally { await tempCtx.close(); }
+    decodedAudioBuffer = audioBuffer; extractPeaks(audioBuffer); drawWaveform(0);
+  } catch { if (audioFileName) audioFileName.textContent = `${file.name} (could not decode)`; }
   scheduleProjectSave();
 }
-
 function clearAudioFile() {
-  bgAudio.pause();
-  if (bgAudioUrl) URL.revokeObjectURL(bgAudioUrl);
-  bgAudioUrl = null;
-  bgAudio.removeAttribute("src");
-  bgAudio.load();
-  bgAudioFileName = null;
-  decodedAudioBuffer = null;
-  wavePeaks = [];
-  if (audioFileName) audioFileName.textContent = "No audio";
-  drawWaveform(0);
-  scheduleProjectSave();
+  bgAudio.pause(); if (bgAudioUrl) URL.revokeObjectURL(bgAudioUrl); bgAudioUrl = null;
+  bgAudio.removeAttribute("src"); bgAudio.load(); bgAudioFileName = null; decodedAudioBuffer = null; wavePeaks = [];
+  if (audioFileName) audioFileName.textContent = "No audio"; drawWaveform(0); scheduleProjectSave();
 }
-
-audioInput?.addEventListener("change", async (e) => {
-  const file = e.target.files[0];
-  if (file) await loadAudioFile(file);
-});
-
+audioInput?.addEventListener("change", async (e) => { const file = e.target.files[0]; if (file) await loadAudioFile(file); });
 function extractPeaks(audioBuffer) {
   waveCanvas.width = Math.max(160, waveCanvas.clientWidth || 720);
   const channelData = audioBuffer.getChannelData(0);
@@ -1561,72 +1067,53 @@ function extractPeaks(audioBuffer) {
   const samplesPerBar = Math.floor(channelData.length / totalBars);
   wavePeaks = [];
   for (let i = 0; i < totalBars; i++) {
-    let max = 0;
-    const start = i * samplesPerBar;
-    for (let j = 0; j < samplesPerBar; j++) {
-      const val = Math.abs(channelData[start + j] || 0);
-      if (val > max) max = val;
-    }
+    let max = 0; const start = i * samplesPerBar;
+    for (let j = 0; j < samplesPerBar; j++) { const v = Math.abs(channelData[start + j] || 0); if (v > max) max = v; }
     wavePeaks.push(max);
   }
 }
-
 function drawWaveform(progress = 0) {
-  const width = waveCanvas.width;
-  const height = waveCanvas.height;
-  waveCtx.clearRect(0, 0, width, height);
-  if (wavePeaks.length === 0) return;
+  const width = waveCanvas.width, height = waveCanvas.height;
+  waveCtx.clearRect(0, 0, width, height); if (wavePeaks.length === 0) return;
   const textColor = getComputedStyle(document.documentElement).getPropertyValue("--text-color").trim() || "#3b82f6";
   const centerY = height / 2;
   wavePeaks.forEach((peak, i) => {
     const barHeight = Math.max(2, peak * (height - 8));
     waveCtx.globalAlpha = (i / wavePeaks.length) <= progress ? 1.0 : 0.35;
-    waveCtx.fillStyle = textColor;
-    waveCtx.fillRect(i * 3, centerY - barHeight / 2, 2, barHeight);
+    waveCtx.fillStyle = textColor; waveCtx.fillRect(i * 3, centerY - barHeight / 2, 2, barHeight);
   });
-  waveCtx.globalAlpha = 1.0;
-  waveCtx.fillStyle = "#ef4444";
-  waveCtx.fillRect(progress * width, 0, 2, height);
+  waveCtx.globalAlpha = 1.0; waveCtx.fillStyle = "#ef4444"; waveCtx.fillRect(progress * width, 0, 2, height);
 }
-
 (function updateWaveformPlayhead() {
   if (bgAudio.duration && !bgAudio.paused) drawWaveform(bgAudio.currentTime / bgAudio.duration);
   requestAnimationFrame(updateWaveformPlayhead);
 })();
-
 waveCanvas.addEventListener("click", (e) => {
-  if (!bgAudio.duration) return;
-  const rect = waveCanvas.getBoundingClientRect();
+  if (!bgAudio.duration) return; const rect = waveCanvas.getBoundingClientRect();
   bgAudio.currentTime = ((e.clientX - rect.left) / rect.width) * bgAudio.duration;
   drawWaveform(bgAudio.currentTime / bgAudio.duration);
 });
 
-// --- 8. Sidebar Tabs, Auth, Local Library & Submissions ---
+// --- Sidebar Tabs, Auth, Local Library & Submissions ---
 const AUTH_STORAGE_KEY = "astroping-auth-session";
-let currentAuthSession = (() => {
-  try { return JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || "null"); } catch { return null; }
-})();
-
+let currentAuthSession = (() => { try { return JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || "null"); } catch { return null; } })();
 let activeSeriesForEpisode = null;
 
 const tabMyProjectsBtn = document.getElementById("tabMyProjectsBtn");
 const tabSubmissionsBtn = document.getElementById("tabSubmissionsBtn");
 const panelMyProjects = document.getElementById("panelMyProjects");
 const panelSubmissions = document.getElementById("panelSubmissions");
-
 const authDialog = document.getElementById("authDialog");
 const authForm = document.getElementById("authForm");
 const authStatusText = document.getElementById("authStatusText");
 const openAuthDialogBtn = document.getElementById("openAuthDialogBtn");
 const signOutBtn = document.getElementById("signOutBtn");
 const authErrorStatus = document.getElementById("authErrorStatus");
-
 const submissionTypeInput = document.getElementById("submissionTypeInput");
 const submissionTypeRow = document.getElementById("submissionTypeRow");
 const episodeTitleRow = document.getElementById("episodeTitleRow");
 const seriesAuthWarning = document.getElementById("seriesAuthWarning");
 const submissionTitleInput = document.getElementById("submissionTitleInput");
-
 const videoPlayerDialog = document.getElementById("videoPlayerDialog");
 const communityVideoPlayer = document.getElementById("communityVideoPlayer");
 
@@ -1639,34 +1126,23 @@ function switchHomeTab(tab) {
   if (panelMyProjects) panelMyProjects.hidden = !showProjects;
   if (panelSubmissions) panelSubmissions.hidden = showProjects;
 }
-
 tabMyProjectsBtn?.addEventListener("click", () => switchHomeTab("projects"));
 tabSubmissionsBtn?.addEventListener("click", () => switchHomeTab("submissions"));
 
-function getActiveAuthToken() {
-  return currentAuthSession?.access_token || communityDatabaseAnonKey;
-}
-
+function getActiveAuthToken() { return currentAuthSession?.access_token || communityDatabaseAnonKey; }
 function syncSubmissionTypeUI() {
   const isEpisodeMode = Boolean(activeSeriesForEpisode);
   const type = isEpisodeMode ? "series" : (submissionTypeInput?.value || "movie");
   const isSignedIn = Boolean(currentAuthSession?.user);
-
   if (submissionTypeRow) submissionTypeRow.hidden = isEpisodeMode;
   if (episodeTitleRow) episodeTitleRow.hidden = type !== "series";
   if (seriesAuthWarning) seriesAuthWarning.hidden = type !== "series" || isSignedIn;
   if (submitProjectBtn) submitProjectBtn.disabled = type === "series" && !isSignedIn;
-
   if (submissionTitleInput) {
-    if (isEpisodeMode) {
-      submissionTitleInput.value = activeSeriesForEpisode.title;
-      submissionTitleInput.readOnly = true;
-    } else {
-      submissionTitleInput.readOnly = false;
-    }
+    if (isEpisodeMode) { submissionTitleInput.value = activeSeriesForEpisode.title; submissionTitleInput.readOnly = true; }
+    else submissionTitleInput.readOnly = false;
   }
 }
-
 function syncAuthUI() {
   const user = currentAuthSession?.user;
   if (authStatusText) authStatusText.textContent = user ? `Signed in: ${user.email}` : "Not signed in";
@@ -1674,65 +1150,48 @@ function syncAuthUI() {
   if (signOutBtn) signOutBtn.hidden = !user;
   syncSubmissionTypeUI();
 }
-
 async function authRequest(endpoint, email, password) {
   if (!isCommunityDatabaseConfigured()) throw new Error("Community database is not configured.");
   const res = await fetch(`${communityDatabaseUrl}/auth/v1/${endpoint}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", apikey: communityDatabaseAnonKey },
+    method: "POST", headers: { "Content-Type": "application/json", apikey: communityDatabaseAnonKey },
     body: JSON.stringify({ email, password })
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error_description || data.msg || "Authentication failed.");
   return data;
 }
-
 openAuthDialogBtn?.addEventListener("click", () => {
   if (authErrorStatus) { authErrorStatus.textContent = ""; delete authErrorStatus.dataset.error; }
   authDialog?.showModal();
 });
 document.getElementById("cancelAuthBtn")?.addEventListener("click", () => authDialog?.close());
 signOutBtn?.addEventListener("click", () => {
-  currentAuthSession = null;
-  localStorage.removeItem(AUTH_STORAGE_KEY);
-  syncAuthUI();
-  loadCommunityProjects();
+  currentAuthSession = null; localStorage.removeItem(AUTH_STORAGE_KEY); syncAuthUI(); loadCommunityProjects();
 });
-
 authForm?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const email = document.getElementById("authEmailInput")?.value.trim() || "";
   const password = document.getElementById("authPasswordInput")?.value || "";
   try {
     const data = await authRequest("token?grant_type=password", email, password);
-    currentAuthSession = data;
-    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(data));
-    authDialog?.close();
-    syncAuthUI();
-    loadCommunityProjects();
+    currentAuthSession = data; localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(data));
+    authDialog?.close(); syncAuthUI(); loadCommunityProjects();
   } catch (err) {
     if (authErrorStatus) { authErrorStatus.textContent = err.message; authErrorStatus.dataset.error = "true"; }
   }
 });
-
 document.getElementById("signUpBtn")?.addEventListener("click", async () => {
   const email = document.getElementById("authEmailInput")?.value.trim() || "";
   const password = document.getElementById("authPasswordInput")?.value || "";
   if (!email || !password || password.length < 6) {
-    if (authErrorStatus) {
-      authErrorStatus.textContent = "Enter an email and a password of at least 6 characters.";
-      authErrorStatus.dataset.error = "true";
-    }
+    if (authErrorStatus) { authErrorStatus.textContent = "Enter an email and a password of at least 6 characters."; authErrorStatus.dataset.error = "true"; }
     return;
   }
   try {
     const data = await authRequest("signup", email, password);
     if (data.access_token) {
-      currentAuthSession = data;
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(data));
-      authDialog?.close();
-      syncAuthUI();
-      loadCommunityProjects();
+      currentAuthSession = data; localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(data));
+      authDialog?.close(); syncAuthUI(); loadCommunityProjects();
     } else if (authErrorStatus) {
       authErrorStatus.textContent = "Account created! Confirm your email if required, then sign in.";
       authErrorStatus.dataset.error = "false";
@@ -1741,36 +1200,23 @@ document.getElementById("signUpBtn")?.addEventListener("click", async () => {
     if (authErrorStatus) { authErrorStatus.textContent = err.message; authErrorStatus.dataset.error = "true"; }
   }
 });
-
 submissionTypeInput?.addEventListener("change", syncSubmissionTypeUI);
-document.getElementById("inlineSignInBtn")?.addEventListener("click", () => {
-  communitySubmissionDialog?.close();
-  authDialog?.showModal();
-});
+document.getElementById("inlineSignInBtn")?.addEventListener("click", () => { communitySubmissionDialog?.close(); authDialog?.showModal(); });
 
 function openAddEpisodeDialog(series) {
   if (!currentAuthSession?.user) { authDialog?.showModal(); return; }
-  activeSeriesForEpisode = series;
-  communitySubmissionForm?.reset();
-  setSubmissionStatus("");
+  activeSeriesForEpisode = series; communitySubmissionForm?.reset(); setSubmissionStatus("");
   const heading = document.getElementById("communitySubmissionTitle");
   if (heading) heading.textContent = `Add episode to "${series.title}"`;
-  syncSubmissionTypeUI();
-  communitySubmissionDialog?.showModal();
+  syncSubmissionTypeUI(); communitySubmissionDialog?.showModal();
 }
-
-document.getElementById("closeVideoPlayerBtn")?.addEventListener("click", () => {
-  communityVideoPlayer?.pause();
-  videoPlayerDialog?.close();
-});
-
+document.getElementById("closeVideoPlayerBtn")?.addEventListener("click", () => { communityVideoPlayer?.pause(); videoPlayerDialog?.close(); });
 function openCommunitySubmission(project) {
   if (project.file_type === "mp4" && project.video_data) {
     const titleEl = document.getElementById("videoPlayerTitle");
     if (titleEl) titleEl.textContent = project.episode_title ? `${project.title} — ${project.episode_title}` : project.title;
     if (communityVideoPlayer) communityVideoPlayer.src = project.video_data;
-    videoPlayerDialog?.showModal();
-    return;
+    videoPlayerDialog?.showModal(); return;
   }
   openCommunityProject(project);
 }
@@ -1779,7 +1225,6 @@ function isCommunityDatabaseConfigured() {
   if (!communityDatabaseUrl || !communityDatabaseAnonKey) return false;
   try { return new URL(communityDatabaseUrl).protocol === "https:"; } catch { return false; }
 }
-
 function communityDatabaseRequest(path, options = {}) {
   const headers = {
     apikey: communityDatabaseAnonKey,
@@ -1788,97 +1233,69 @@ function communityDatabaseRequest(path, options = {}) {
   };
   return fetch(`${communityDatabaseUrl}/rest/v1/${path}`, { ...options, headers });
 }
-
 function openProjectDatabase() {
   if (!("indexedDB" in window)) return Promise.reject(new Error("This browser does not support local project storage."));
   if (projectDatabasePromise) return projectDatabasePromise;
   projectDatabasePromise = new Promise((resolve, reject) => {
     const request = indexedDB.open(PROJECT_DATABASE, 1);
     request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(PROJECT_STORE)) {
-        request.result.createObjectStore(PROJECT_STORE, { keyPath: "id" });
-      }
+      if (!request.result.objectStoreNames.contains(PROJECT_STORE)) request.result.createObjectStore(PROJECT_STORE, { keyPath: "id" });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error("Could not open project storage."));
   }).catch((error) => { projectDatabasePromise = null; throw error; });
   return projectDatabasePromise;
 }
-
 function runProjectTransaction(mode, operation) {
   return openProjectDatabase().then((database) => new Promise((resolve, reject) => {
     const transaction = database.transaction(PROJECT_STORE, mode);
-    let result;
-    const request = operation(transaction.objectStore(PROJECT_STORE));
+    let result; const request = operation(transaction.objectStore(PROJECT_STORE));
     request.onsuccess = () => { result = request.result; };
     request.onerror = () => reject(request.error);
     transaction.oncomplete = () => resolve(result);
     transaction.onerror = () => reject(transaction.error);
   }));
 }
-
 const getStoredProjects = () => runProjectTransaction("readonly", (s) => s.getAll());
 const getStoredProject = (id) => runProjectTransaction("readonly", (s) => s.get(id));
 const putStoredProject = (p) => runProjectTransaction("readwrite", (s) => s.put(p));
 const deleteStoredProject = (id) => runProjectTransaction("readwrite", (s) => s.delete(id));
 const createProjectId = () => (typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
-
 function setHomeStatus(element, message, isError = false) {
-  if (!element) return;
-  element.textContent = message;
-  element.dataset.error = String(isError);
+  if (!element) return; element.textContent = message; element.dataset.error = String(isError);
 }
 
 function createProjectCard(project, { onOpen, isCommunity = false }) {
-  const card = document.createElement("article");
-  card.className = "project-card";
-  const openButton = document.createElement("button");
-  openButton.type = "button";
-  openButton.className = "project-card-open";
+  const card = document.createElement("article"); card.className = "project-card";
+  const openButton = document.createElement("button"); openButton.type = "button"; openButton.className = "project-card-open";
   openButton.addEventListener("click", onOpen);
-
   if (isCommunity) {
-    const badge = document.createElement("span");
-    badge.className = "submission-badge";
+    const badge = document.createElement("span"); badge.className = "submission-badge";
     badge.textContent = `${project.submission_type === "series" ? "Series" : "Movie"} · ${(project.file_type || "astroproj").toUpperCase()}`;
     openButton.appendChild(badge);
   }
-
   const title = document.createElement("strong");
   title.textContent = project.episode_title ? `${project.title} — ${project.episode_title}` : (project.title || project.name);
   const details = document.createElement("span");
   details.textContent = isCommunity
     ? `Watch · By ${project.author}${project.description ? ` · ${project.description}` : ""}`
     : `Updated ${new Date(project.updatedAt).toLocaleDateString()}`;
-  openButton.append(title, details);
-  card.appendChild(openButton);
-
+  openButton.append(title, details); card.appendChild(openButton);
   if (!isCommunity) {
-    const actions = document.createElement("div");
-    actions.className = "project-card-actions";
-    const renameButton = document.createElement("button");
-    renameButton.type = "button";
-    renameButton.textContent = "Rename";
+    const actions = document.createElement("div"); actions.className = "project-card-actions";
+    const renameButton = document.createElement("button"); renameButton.type = "button"; renameButton.textContent = "Rename";
     renameButton.addEventListener("click", () => renameStoredProject(project));
-    const deleteButton = document.createElement("button");
-    deleteButton.type = "button";
-    deleteButton.textContent = "Delete";
+    const deleteButton = document.createElement("button"); deleteButton.type = "button"; deleteButton.textContent = "Delete";
     deleteButton.addEventListener("click", () => removeStoredProject(project));
-    actions.append(renameButton, deleteButton);
-    card.appendChild(actions);
+    actions.append(renameButton, deleteButton); card.appendChild(actions);
   } else if (project.submission_type === "series" && currentAuthSession?.user?.id && project.creator_id === currentAuthSession.user.id) {
-    const actions = document.createElement("div");
-    actions.className = "project-card-actions";
-    const addEpBtn = document.createElement("button");
-    addEpBtn.type = "button";
-    addEpBtn.textContent = "+ Add episode";
+    const actions = document.createElement("div"); actions.className = "project-card-actions";
+    const addEpBtn = document.createElement("button"); addEpBtn.type = "button"; addEpBtn.textContent = "+ Add episode";
     addEpBtn.addEventListener("click", () => openAddEpisodeDialog(project));
-    actions.appendChild(addEpBtn);
-    card.appendChild(actions);
+    actions.appendChild(addEpBtn); card.appendChild(actions);
   }
   return card;
 }
-
 async function refreshLocalProjects() {
   try {
     const projects = (await getStoredProjects()).sort((a, b) => b.updatedAt - a.updatedAt);
@@ -1886,38 +1303,25 @@ async function refreshLocalProjects() {
     const projectCount = document.getElementById("projectCount");
     if (projectCount) projectCount.textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}`;
     setHomeStatus(libraryStatus, projects.length ? "" : "No projects yet. Create a new project or import an .astroproj file.");
-  } catch (error) {
-    setHomeStatus(libraryStatus, `Could not load projects: ${error.message}`, true);
-  }
+  } catch (error) { setHomeStatus(libraryStatus, `Could not load projects: ${error.message}`, true); }
 }
-
 async function renameStoredProject(project) {
-  const name = window.prompt("Rename project", project.name);
-  if (name === null) return;
-  const trimmedName = name.trim();
-  if (!trimmedName) { setHomeStatus(libraryStatus, "Project names cannot be empty.", true); return; }
-  await putStoredProject({ ...project, name: trimmedName, updatedAt: Date.now() });
-  await refreshLocalProjects();
+  const name = window.prompt("Rename project", project.name); if (name === null) return;
+  const trimmedName = name.trim(); if (!trimmedName) return setHomeStatus(libraryStatus, "Project names cannot be empty.", true);
+  await putStoredProject({ ...project, name: trimmedName, updatedAt: Date.now() }); await refreshLocalProjects();
 }
-
 async function removeStoredProject(project) {
   if (!window.confirm(`Delete "${project.name}" from this browser?`)) return;
-  await deleteStoredProject(project.id);
-  await refreshLocalProjects();
+  await deleteStoredProject(project.id); await refreshLocalProjects();
 }
-
 function updateProjectTitle() {
   const activeTitle = document.getElementById("activeProjectTitle");
   if (activeTitle) activeTitle.textContent = activeProjectName;
   document.title = `${activeProjectName} - Astroping's Animation Thing`;
 }
-
 function showProjectEditor() {
   if (homeView) homeView.hidden = true;
-  if (editorView) {
-    editorView.hidden = false;
-    editorView.classList.toggle("community-view", activeProjectIsCommunity);
-  }
+  if (editorView) { editorView.hidden = false; editorView.classList.toggle("community-view", activeProjectIsCommunity); }
   const renameBtn = document.getElementById("renameActiveProjectBtn");
   if (renameBtn) renameBtn.hidden = activeProjectIsCommunity;
   drawCanvas.style.pointerEvents = activeProjectIsCommunity ? "none" : "";
@@ -1925,36 +1329,20 @@ function showProjectEditor() {
   if (projectSaveStatus) projectSaveStatus.textContent = activeProjectIsCommunity ? "Community project · View only" : "Saved in this browser";
   updateProjectTitle();
 }
-
 function stopPlaybackForNavigation() {
-  if (!playTimer) return;
-  clearInterval(playTimer);
-  playTimer = null;
-  bgAudio.pause();
-  const playBtnEl = document.getElementById("playBtn");
-  if (playBtnEl) playBtnEl.textContent = "Play";
+  if (!playTimer) return; clearInterval(playTimer); playTimer = null; bgAudio.pause();
+  const playBtnEl = document.getElementById("playBtn"); if (playBtnEl) playBtnEl.textContent = "Play";
   updateHistoryButtons();
 }
-
 async function loadProjectIntoEditor(project, id, name, isCommunityCopy = false) {
-  stopPlaybackForNavigation();
-  commitSelection();
-  activeProjectId = id;
-  activeProjectName = name;
-  activeProjectIsCommunity = isCommunityCopy;
-  layers = cloneLayers(project.layers);
-  activeLayer = 0;
-  frames = project.frames;
-  currentFrame = 0;
-  clearHistory();
-  const fpsInput = document.getElementById("fpsInput");
-  if (fpsInput) fpsInput.value = project.fps;
+  stopPlaybackForNavigation(); commitSelection();
+  activeProjectId = id; activeProjectName = name; activeProjectIsCommunity = isCommunityCopy;
+  layers = cloneLayers(project.layers); activeLayer = 0; frames = project.frames; currentFrame = 0; clearHistory();
+  const fpsInput = document.getElementById("fpsInput"); if (fpsInput) fpsInput.value = project.fps;
   loadFrame(0, true);
-  if (project.audioFile) await loadAudioFile(project.audioFile);
-  else clearAudioFile();
+  if (project.audioFile) await loadAudioFile(project.audioFile); else clearAudioFile();
   showProjectEditor();
 }
-
 async function openStoredProject(id) {
   const record = await getStoredProject(id);
   if (!record) return setHomeStatus(libraryStatus, "Project not found.", true);
@@ -1962,79 +1350,50 @@ async function openStoredProject(id) {
   const file = new File([payload], `${record.name || "Untitled"}.astroproj`, { type: "application/json" });
   await loadProjectIntoEditor(await parseProjectFile(file), record.id, record.name || "Untitled project");
 }
-
 async function persistActiveProject() {
   if (activeProjectIsCommunity || !activeProjectId) return;
   if (projectPersistPromise) { saveRequestedDuringPersist = true; return projectPersistPromise; }
   projectPersistPromise = (async () => {
     do {
-      saveRequestedDuringPersist = false;
-      isPersistingProject = true;
+      saveRequestedDuringPersist = false; isPersistingProject = true;
       try {
-        suppressProjectAutosave = true;
-        commitSelection();
-        saveCurrentFrame();
-        suppressProjectAutosave = false;
+        suppressProjectAutosave = true; commitSelection(); saveCurrentFrame(); suppressProjectAutosave = false;
         const data = await (await createProjectFile()).text();
         await putStoredProject({ id: activeProjectId, name: activeProjectName, data, updatedAt: Date.now() });
         if (projectSaveStatus) projectSaveStatus.textContent = "Saved in this browser";
-      } finally {
-        suppressProjectAutosave = false;
-        isPersistingProject = false;
-      }
+      } finally { suppressProjectAutosave = false; isPersistingProject = false; }
     } while (saveRequestedDuringPersist && activeProjectId);
   })();
   try { await projectPersistPromise; } finally { projectPersistPromise = null; }
 }
-
 function scheduleProjectSave() {
   if (!activeProjectId || activeProjectIsCommunity || suppressProjectAutosave) return;
   if (isPersistingProject) { saveRequestedDuringPersist = true; return; }
   if (projectSaveTimer !== null) clearTimeout(projectSaveTimer);
   projectSaveTimer = setTimeout(() => { projectSaveTimer = null; persistActiveProject().catch(console.error); }, 800);
 }
-
 async function startNewProject(name = "Untitled project") {
-  stopPlaybackForNavigation();
-  commitSelection();
-  activeProjectId = createProjectId();
-  activeProjectName = name;
-  activeProjectIsCommunity = false;
-  layers = [{ name: "Layer 1", visible: true }];
-  activeLayer = 0;
-  frames = [createFrameLayers()];
-  currentFrame = 0;
-  clearHistory();
-  clearAudioFile();
-  loadFrame(0, true);
-  showProjectEditor();
-  await persistActiveProject();
-  await refreshLocalProjects();
+  stopPlaybackForNavigation(); commitSelection();
+  activeProjectId = createProjectId(); activeProjectName = name; activeProjectIsCommunity = false;
+  layers = [{ name: "Layer 1", visible: true }]; activeLayer = 0; frames = [createFrameLayers()]; currentFrame = 0;
+  clearHistory(); clearAudioFile(); loadFrame(0, true); showProjectEditor();
+  await persistActiveProject(); await refreshLocalProjects();
 }
-
 async function returnToProjects() {
   stopPlaybackForNavigation();
   if (!activeProjectIsCommunity) await persistActiveProject().catch(console.error);
-  activeProjectId = null;
-  activeProjectIsCommunity = false;
+  activeProjectId = null; activeProjectIsCommunity = false;
   editorView?.classList.remove("community-view");
-  if (homeView) homeView.hidden = false;
-  if (editorView) editorView.hidden = true;
-  document.title = "Astroping's Animation Thing";
-  await refreshLocalProjects();
+  if (homeView) homeView.hidden = false; if (editorView) editorView.hidden = true;
+  document.title = "Astroping's Animation Thing"; await refreshLocalProjects();
 }
-
 async function loadCommunityProjects() {
   try {
     const response = await fetch(new URL(COMMUNITY_INDEX_URL, document.baseURI));
     const entries = response.ok ? await response.json() : [];
     const projects = (Array.isArray(entries) ? entries : []).map((e) => ({
-      file: e.file,
-      title: e.title,
-      author: e.author,
-      description: e.description || "",
-      submission_type: "movie",
-      file_type: "astroproj"
+      file: e.file, title: e.title, author: e.author, description: e.description || "",
+      submission_type: "movie", file_type: "astroproj"
     }));
     if (isCommunityDatabaseConfigured()) {
       const dbRes = await communityDatabaseRequest(
@@ -2043,51 +1402,39 @@ async function loadCommunityProjects() {
       if (dbRes.ok) {
         const dbProjects = await dbRes.json();
         if (Array.isArray(dbProjects)) projects.unshift(...dbProjects);
+      } else {
+        const errText = (await dbRes.text()).trim();
+        throw new Error(`Supabase (${dbRes.status})${errText ? `: ${errText}` : ""}`);
       }
     }
     communityGrid?.replaceChildren(...projects.map((p) => createProjectCard(p, {
-      isCommunity: true,
-      onOpen: () => openCommunitySubmission(p)
+      isCommunity: true, onOpen: () => openCommunitySubmission(p)
     })));
     setHomeStatus(communityStatus, projects.length ? "" : "No submissions yet. Click Add submission to post a movie or series.");
-  } catch (error) {
-    setHomeStatus(communityStatus, `Could not load submissions: ${error.message}`, true);
-  }
+  } catch (error) { setHomeStatus(communityStatus, `Could not load submissions: ${error.message}`, true); }
 }
-
 async function openCommunityProject(project) {
   try {
     const file = project.project
       ? new File([JSON.stringify(project.project)], `${project.id}.astroproj`, { type: "application/json" })
       : new File([await (await fetch(new URL(`${COMMUNITY_PROJECTS_BASE_URL}${encodeURIComponent(project.file)}`, document.baseURI))).blob()], project.file, { type: "application/json" });
     await loadProjectIntoEditor(await parseProjectFile(file), createProjectId(), project.title, true);
-  } catch (error) {
-    setHomeStatus(communityStatus, `Could not open community project: ${error.message}`, true);
-  }
+  } catch (error) { setHomeStatus(communityStatus, `Could not open community project: ${error.message}`, true); }
 }
-
 function setSubmissionStatus(message, isError = false) {
-  if (!submissionStatus) return;
-  submissionStatus.textContent = message;
-  submissionStatus.dataset.error = String(isError);
+  if (!submissionStatus) return; submissionStatus.textContent = message; submissionStatus.dataset.error = String(isError);
 }
-
 const openSubmissionBtn = document.getElementById("openSubmissionDialogBtn");
 if (openSubmissionBtn) {
   openSubmissionBtn.disabled = !isCommunityDatabaseConfigured();
   openSubmissionBtn.addEventListener("click", () => {
-    activeSeriesForEpisode = null;
-    communitySubmissionForm?.reset();
-    setSubmissionStatus("");
+    activeSeriesForEpisode = null; communitySubmissionForm?.reset(); setSubmissionStatus("");
     const heading = document.getElementById("communitySubmissionTitle");
     if (heading) heading.textContent = "Add submission";
-    syncSubmissionTypeUI();
-    communitySubmissionDialog?.showModal();
+    syncSubmissionTypeUI(); communitySubmissionDialog?.showModal();
   });
 }
-
 document.getElementById("cancelSubmissionBtn")?.addEventListener("click", () => communitySubmissionDialog?.close());
-
 communitySubmissionForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
   const file = document.getElementById("submissionFileInput")?.files?.[0];
@@ -2105,14 +1452,10 @@ communitySubmissionForm?.addEventListener("submit", async (event) => {
   if (submitProjectBtn) submitProjectBtn.disabled = true;
   setSubmissionStatus("Validating and submitting...");
   try {
-    let projectPayload = null;
-    let videoDataUrl = null;
-    if (fileType === "astroproj") {
-      await parseProjectFile(file);
-      projectPayload = JSON.parse(await file.text());
-    } else {
-      videoDataUrl = await blobToDataUrl(file);
-    }
+    let projectPayload = null; let videoDataUrl = null;
+    if (fileType === "astroproj") { await parseProjectFile(file); projectPayload = JSON.parse(await file.text()); }
+    else { videoDataUrl = await blobToDataUrl(file); }
+
     const response = await fetch(`${communityDatabaseUrl}/rest/v1/community_projects`, {
       method: "POST",
       headers: {
@@ -2122,49 +1465,36 @@ communitySubmissionForm?.addEventListener("submit", async (event) => {
         Prefer: "return=minimal"
       },
       body: JSON.stringify({
-        title,
-        author,
-        description,
-        project: projectPayload,
-        video_data: videoDataUrl,
-        submission_type: submissionType,
-        file_type: fileType,
-        series_id: activeSeriesForEpisode ? activeSeriesForEpisode.id : null,
+        title, author, description, project: projectPayload, video_data: videoDataUrl,
+        submission_type: submissionType, file_type: fileType,
+        series_id: activeSeriesForEpisode?.id || null,
         episode_title: submissionType === "series" ? (episodeTitle || "Episode 1") : null,
         creator_id: currentAuthSession?.user?.id || null
       })
     });
-    if (!response.ok) throw new Error(`Submission failed (${response.status})`);
-    activeSeriesForEpisode = null;
-    communitySubmissionDialog?.close();
+    if (!response.ok) {
+      const errText = (await response.text()).trim();
+      throw new Error(`Submission failed (${response.status})${errText ? `: ${errText}` : ""}`);
+    }
+    activeSeriesForEpisode = null; communitySubmissionDialog?.close();
     setHomeStatus(communityStatus, "Submission received. It will appear in the gallery after review.");
-  } catch (error) {
-    setSubmissionStatus(`Could not submit: ${error.message}`, true);
-  } finally {
-    if (submitProjectBtn) submitProjectBtn.disabled = false;
-    syncSubmissionTypeUI();
-  }
+    loadCommunityProjects();
+  } catch (error) { setSubmissionStatus(`Could not submit: ${error.message}`, true); }
+  finally { if (submitProjectBtn) submitProjectBtn.disabled = false; syncSubmissionTypeUI(); }
 });
 
 document.getElementById("newProjectBtn")?.addEventListener("click", () => startNewProject());
 document.getElementById("backToProjectsBtn")?.addEventListener("click", returnToProjects);
 document.getElementById("renameActiveProjectBtn")?.addEventListener("click", async () => {
-  const name = window.prompt("Rename project", activeProjectName);
-  if (!name || !name.trim()) return;
-  activeProjectName = name.trim();
-  updateProjectTitle();
-  await persistActiveProject();
-  await refreshLocalProjects();
+  const name = window.prompt("Rename project", activeProjectName); if (!name || !name.trim()) return;
+  activeProjectName = name.trim(); updateProjectTitle(); await persistActiveProject(); await refreshLocalProjects();
 });
 document.getElementById("importProjectHomeBtn")?.addEventListener("click", () => document.getElementById("homeProjectInput")?.click());
 document.getElementById("homeProjectInput")?.addEventListener("change", async (event) => {
-  const file = event.target.files?.[0];
-  event.target.value = "";
-  if (!file) return;
+  const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;
   const project = await parseProjectFile(file);
   await loadProjectIntoEditor(project, createProjectId(), file.name.replace(/\.astroproj$/i, "") || "Imported project");
-  await persistActiveProject();
-  await refreshLocalProjects();
+  await persistActiveProject(); await refreshLocalProjects();
 });
 document.getElementById("fpsInput")?.addEventListener("change", scheduleProjectSave);
 
