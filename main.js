@@ -126,7 +126,7 @@ const floatCtx = floatCanvas.getContext("2d");
 let selState = "idle"; // "idle" | "selecting" | "selected" | "moving"
 let selRect = { x: 0, y: 0, w: 0, h: 0 };
 let dragStart = { x: 0, y: 0 };
-let baseImageData = null; // Stores active layer state behind the floating selection
+let baseImageData = null;
 let selectionHistoryRecorded = false;
 let selectionMode = "box"; // "box" | "lasso"
 let lassoPoints = [];
@@ -141,7 +141,7 @@ let currentMode = "mode1";
 let isDark = localStorage.getItem("theme") === "dark-mode";
 
 let bgAudio = new Audio();
-let wavePeaks = []; // Stores normalized peak heights (0 to 1)
+let wavePeaks = [];
 let decodedAudioBuffer = null;
 let bgAudioUrl = null;
 let bgAudioFileName = null;
@@ -270,15 +270,6 @@ function setMode(selected) {
   }
 }
 
-themeBtn?.addEventListener("click", () => {
-  isDark = !isDark;
-  if (isDark) {
-    localStorage.setItem("theme", "dark-mode");
-  } else {
-    localStorage.removeItem("theme");
-  }
-  setMode("mode1");
-
 const FONT_FAMILIES = {
   "Poppins": '"Poppins", sans-serif',
   "Inter": '"Inter", sans-serif',
@@ -292,24 +283,23 @@ const FONT_FAMILIES = {
 function applyFontFamily(fontKey) {
   const chosenKey = Object.prototype.hasOwnProperty.call(FONT_FAMILIES, fontKey) ? fontKey : "Poppins";
   document.documentElement.style.setProperty("--app-font", FONT_FAMILIES[chosenKey]);
-  if (fontSelect) {
-    fontSelect.value = chosenKey;
-  }
+  if (fontSelect) fontSelect.value = chosenKey;
   try {
     localStorage.setItem("appFont", chosenKey);
   } catch (_) {}
 }
 
-fontSelect?.addEventListener("change", () => {
-  applyFontFamily(fontSelect.value);
-});
-
+fontSelect?.addEventListener("change", () => applyFontFamily(fontSelect.value));
 applyFontFamily(localStorage.getItem("appFont") || "Poppins");
 
+themeBtn?.addEventListener("click", () => {
+  isDark = !isDark;
+  if (isDark) localStorage.setItem("theme", "dark-mode");
+  else localStorage.removeItem("theme");
+  setMode("mode1");
 });
 
 let settingsHideTimeout = null;
-
 function setSettingsOpen(open) {
   if (!settingsDiv) return;
   if (settingsHideTimeout !== null) {
@@ -320,16 +310,12 @@ function setSettingsOpen(open) {
     settingsDiv.hidden = false;
     settingsDiv.classList.remove("is-open");
     void settingsDiv.offsetWidth;
-    requestAnimationFrame(() => {
-      settingsDiv.classList.add("is-open");
-    });
+    requestAnimationFrame(() => settingsDiv.classList.add("is-open"));
   } else {
     settingsDiv.classList.remove("is-open");
     settingsHideTimeout = setTimeout(() => {
       settingsHideTimeout = null;
-      if (!settingsDiv.classList.contains("is-open")) {
-        settingsDiv.hidden = true;
-      }
+      if (!settingsDiv.classList.contains("is-open")) settingsDiv.hidden = true;
     }, 220);
   }
 }
@@ -340,27 +326,17 @@ settingsBtn?.addEventListener("click", () => {
   setSettingsOpen(!isCurrentlyOpen);
 });
 
-closeSettingsBtn?.addEventListener("click", () => {
-  setSettingsOpen(false);
-});
-
+closeSettingsBtn?.addEventListener("click", () => setSettingsOpen(false));
 mode1Btn?.addEventListener("click", () => setMode("mode1"));
 mode2Btn?.addEventListener("click", () => setMode("mode2"));
-
 bgColorPicker?.addEventListener("input", () => {
-  if (currentMode === "mode2") {
-    applyColors(bgColorPicker.value, textColorPicker?.value || "#111111");
-  }
+  if (currentMode === "mode2") applyColors(bgColorPicker.value, textColorPicker?.value || "#111111");
 });
-
 textColorPicker?.addEventListener("input", () => {
-  if (currentMode === "mode2") {
-    applyColors(bgColorPicker?.value || "#ffffff", textColorPicker.value);
-  }
+  if (currentMode === "mode2") applyColors(bgColorPicker?.value || "#ffffff", textColorPicker.value);
 });
 
 setMode("mode1");
-
 // --- History (Undo / Redo) ---
 function cloneFrames(sourceFrames) {
   return sourceFrames.map((frameLayers) =>
@@ -422,20 +398,12 @@ function restoreHistory(source, destination) {
   scheduleProjectSave();
 }
 
-document.getElementById("undoBtn")?.addEventListener("click", () => {
-  restoreHistory(undoStack, redoStack);
-});
-
-document.getElementById("redoBtn")?.addEventListener("click", () => {
-  restoreHistory(redoStack, undoStack);
-});
+document.getElementById("undoBtn")?.addEventListener("click", () => restoreHistory(undoStack, redoStack));
+document.getElementById("redoBtn")?.addEventListener("click", () => restoreHistory(redoStack, undoStack));
 
 document.addEventListener("keydown", (event) => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-  if (
-    event.target instanceof HTMLElement &&
-    (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))
-  ) {
+  if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))) {
     return;
   }
   if (event.key.toLowerCase() === "z") {
@@ -447,7 +415,7 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-// --- 1. Drawing Logic (Mouse, Touch & Stylus) ---
+// --- 1. Drawing Logic ---
 function getCoords(e) {
   const rect = drawCanvas.getBoundingClientRect();
   return {
@@ -492,11 +460,8 @@ drawCanvas.addEventListener("pointerdown", (e) => {
 
 drawCanvas.addEventListener("pointermove", (e) => {
   if (!isDrawing || tool === "select" || tool === "lasso") return;
-
   const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
-  const stabilizer = tool === "pen"
-    ? Math.max(0, Math.min(100, Number(penStabilizerInput?.value) || 0))
-    : 0;
+  const stabilizer = tool === "pen" ? Math.max(0, Math.min(100, Number(penStabilizerInput?.value) || 0)) : 0;
   const ropeSlack = (stabilizer / 100) * 65;
   const ropePull = 1 - (stabilizer / 100) * 0.85;
 
@@ -517,9 +482,7 @@ drawCanvas.addEventListener("pointermove", (e) => {
       }
       points.push({ x: ropeTip.x, y: ropeTip.y, size });
     } else {
-      if (tool === "pen") {
-        ropeTip = { x: raw.x, y: raw.y };
-      }
+      if (tool === "pen") ropeTip = { x: raw.x, y: raw.y };
       const prev = points[points.length - 1];
       const smoothFactor = tool === "pen" ? 1 : 0.55;
       points.push({
@@ -540,27 +503,17 @@ drawCanvas.addEventListener("pointerup", () => {
   points = [];
   layerWorkCtx.globalCompositeOperation = "source-over";
   frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
-  frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(
-    0,
-    0,
-    layerWorkCanvas.width,
-    layerWorkCanvas.height
-  );
+  frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
   saveCurrentFrame();
   updateSingleThumbnail(currentFrame);
 });
 
 function renderSmoothStroke() {
   renderActiveLayerWorkCanvas(currentFrame, activeLayer);
-
   if (points.length >= 2) {
     let segmentStart = points[0];
-
     for (let i = 1; i < points.length - 1; i++) {
-      const midpoint = {
-        x: (points[i].x + points[i + 1].x) / 2,
-        y: (points[i].y + points[i + 1].y) / 2
-      };
+      const midpoint = { x: (points[i].x + points[i + 1].x) / 2, y: (points[i].y + points[i + 1].y) / 2 };
       layerWorkCtx.beginPath();
       layerWorkCtx.moveTo(segmentStart.x, segmentStart.y);
       layerWorkCtx.quadraticCurveTo(points[i].x, points[i].y, midpoint.x, midpoint.y);
@@ -568,7 +521,6 @@ function renderSmoothStroke() {
       layerWorkCtx.stroke();
       segmentStart = midpoint;
     }
-
     const last = points[points.length - 1];
     layerWorkCtx.beginPath();
     layerWorkCtx.moveTo(segmentStart.x, segmentStart.y);
@@ -576,11 +528,10 @@ function renderSmoothStroke() {
     layerWorkCtx.lineWidth = last.size;
     layerWorkCtx.stroke();
   }
-
   compositeActiveCanvasWithWork(currentFrame);
 }
 
-// --- Selection Tool (Box & Lasso on the active layer) ---
+// --- Selection Tool (Box & Lasso) ---
 function clearLassoOverlay() {
   if (!lassoCtx || !lassoCanvas) return;
   lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
@@ -594,9 +545,7 @@ function drawLassoPathOverlay(pointsList, closed = false) {
   lassoCtx.save();
   lassoCtx.beginPath();
   lassoCtx.moveTo(pointsList[0].x, pointsList[0].y);
-  for (let i = 1; i < pointsList.length; i++) {
-    lassoCtx.lineTo(pointsList[i].x, pointsList[i].y);
-  }
+  for (let i = 1; i < pointsList.length; i++) lassoCtx.lineTo(pointsList[i].x, pointsList[i].y);
   if (closed) {
     lassoCtx.closePath();
     lassoCtx.fillStyle = "rgba(59, 130, 246, 0.14)";
@@ -624,19 +573,12 @@ function commitSelection() {
   if (selState === "selected" || selState === "moving") {
     layerWorkCtx.save();
     layerWorkCtx.globalCompositeOperation = "source-over";
-    if (baseImageData) {
-      layerWorkCtx.putImageData(baseImageData, 0, 0);
-    }
+    if (baseImageData) layerWorkCtx.putImageData(baseImageData, 0, 0);
     layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y, selRect.w, selRect.h);
     layerWorkCtx.restore();
 
     frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
-    frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(
-      0,
-      0,
-      layerWorkCanvas.width,
-      layerWorkCanvas.height
-    );
+    frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
     saveCurrentFrame();
     updateSingleThumbnail(currentFrame);
   }
@@ -700,9 +642,7 @@ drawCanvas.addEventListener("pointerdown", (e) => {
     selState = "moving";
     selectionHistoryRecorded = true;
     dragStart = { x: pos.x - selRect.x, y: pos.y - selRect.y };
-    if (selectionMode === "lasso" && lassoPoints.length >= 3) {
-      clearLassoOverlay();
-    }
+    if (selectionMode === "lasso" && lassoPoints.length >= 3) clearLassoOverlay();
     return;
   }
 
@@ -744,7 +684,6 @@ window.addEventListener("pointermove", (e) => {
     const dx = pos.x - resizeStartPos.x;
     const dy = pos.y - resizeStartPos.y;
     const minSize = 6;
-
     let { x, y, w, h } = resizeStartRect;
     if (activeHandle.includes("e")) w = Math.max(minSize, resizeStartRect.w + dx);
     if (activeHandle.includes("s")) h = Math.max(minSize, resizeStartRect.h + dy);
@@ -758,10 +697,8 @@ window.addEventListener("pointermove", (e) => {
       y = resizeStartRect.y + (resizeStartRect.h - nextH);
       h = nextH;
     }
-
     selRect = { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
     updateBoxUI();
-
     if (selectionMode === "lasso" && resizeStartLassoPoints && resizeStartRect.w > 0 && resizeStartRect.h > 0) {
       lassoPoints = resizeStartLassoPoints.map((pt) => ({
         x: selRect.x + ((pt.x - resizeStartRect.x) / resizeStartRect.w) * selRect.w,
@@ -769,31 +706,12 @@ window.addEventListener("pointermove", (e) => {
       }));
       drawLassoPathOverlay(lassoPoints, true);
     }
-
     layerWorkCtx.save();
     layerWorkCtx.globalCompositeOperation = "source-over";
-    if (baseImageData) {
-      layerWorkCtx.putImageData(baseImageData, 0, 0);
-    }
+    if (baseImageData) layerWorkCtx.putImageData(baseImageData, 0, 0);
     layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y, selRect.w, selRect.h);
     layerWorkCtx.restore();
-
     compositeActiveCanvasWithWork(currentFrame);
-  } else if (selState === "resizing") {
-    activeHandle = null;
-    resizeStartRect = null;
-    resizeStartPos = null;
-    resizeStartLassoPoints = null;
-    selState = "selected";
-    frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
-    frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(
-      0,
-      0,
-      layerWorkCanvas.width,
-      layerWorkCanvas.height
-    );
-    saveCurrentFrame();
-    updateSingleThumbnail(currentFrame);
   } else if (selState === "moving") {
     if (!selectionHistoryRecorded) {
       recordHistory();
@@ -804,20 +722,15 @@ window.addEventListener("pointermove", (e) => {
     selRect.x = pos.x - dragStart.x;
     selRect.y = pos.y - dragStart.y;
     updateBoxUI();
-
     if (selectionMode === "lasso" && lassoPoints.length >= 3) {
       lassoPoints = lassoPoints.map((pt) => ({ x: pt.x + dx, y: pt.y + dy }));
       drawLassoPathOverlay(lassoPoints, true);
     }
-
     layerWorkCtx.save();
     layerWorkCtx.globalCompositeOperation = "source-over";
-    if (baseImageData) {
-      layerWorkCtx.putImageData(baseImageData, 0, 0);
-    }
+    if (baseImageData) layerWorkCtx.putImageData(baseImageData, 0, 0);
     layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y, selRect.w, selRect.h);
     layerWorkCtx.restore();
-
     compositeActiveCanvasWithWork(currentFrame);
   }
 });
@@ -827,11 +740,7 @@ window.addEventListener("pointerup", () => {
 
   if (selState === "selecting") {
     if (selectionMode === "lasso") {
-      if (lassoPoints.length < 3) {
-        commitSelection();
-        return;
-      }
-
+      if (lassoPoints.length < 3) { commitSelection(); return; }
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       for (const pt of lassoPoints) {
         if (pt.x < minX) minX = pt.x;
@@ -839,21 +748,15 @@ window.addEventListener("pointerup", () => {
         if (pt.x > maxX) maxX = pt.x;
         if (pt.y > maxY) maxY = pt.y;
       }
-
       const x0 = Math.max(0, Math.floor(minX));
       const y0 = Math.max(0, Math.floor(minY));
       const x1 = Math.min(layerWorkCanvas.width, Math.ceil(maxX));
       const y1 = Math.min(layerWorkCanvas.height, Math.ceil(maxY));
       const w = x1 - x0;
       const h = y1 - y0;
-
-      if (w < 3 || h < 3) {
-        commitSelection();
-        return;
-      }
+      if (w < 3 || h < 3) { commitSelection(); return; }
 
       renderActiveLayerWorkCanvas(currentFrame, activeLayer);
-
       if (!lassoMaskCanvas) {
         lassoMaskCanvas = document.createElement("canvas");
         lassoMaskCtx = lassoMaskCanvas.getContext("2d");
@@ -864,9 +767,7 @@ window.addEventListener("pointerup", () => {
       lassoMaskCtx.save();
       lassoMaskCtx.beginPath();
       lassoMaskCtx.moveTo(lassoPoints[0].x, lassoPoints[0].y);
-      for (let i = 1; i < lassoPoints.length; i++) {
-        lassoMaskCtx.lineTo(lassoPoints[i].x, lassoPoints[i].y);
-      }
+      for (let i = 1; i < lassoPoints.length; i++) lassoMaskCtx.lineTo(lassoPoints[i].x, lassoPoints[i].y);
       lassoMaskCtx.closePath();
       lassoMaskCtx.fillStyle = "#000000";
       lassoMaskCtx.fill();
@@ -885,7 +786,6 @@ window.addEventListener("pointerup", () => {
       floatCtx.clearRect(0, 0, w, h);
       floatCtx.drawImage(tempClipCanvas, x0, y0, w, h, 0, 0, w, h);
 
-      // Erase clipped lasso region from active layer so it can be moved cleanly
       layerWorkCtx.save();
       layerWorkCtx.globalCompositeOperation = "destination-out";
       layerWorkCtx.drawImage(lassoMaskCanvas, 0, 0);
@@ -909,56 +809,42 @@ window.addEventListener("pointerup", () => {
       return;
     }
 
-    if (selRect.w < 3 || selRect.h < 3) {
-      commitSelection();
-      return;
-    }
-
+    if (selRect.w < 3 || selRect.h < 3) { commitSelection(); return; }
     renderActiveLayerWorkCanvas(currentFrame, activeLayer);
     floatCanvas.width = selRect.w;
     floatCanvas.height = selRect.h;
-    const pickedPixels = layerWorkCtx.getImageData(selRect.x, selRect.y, selRect.w, selRect.h);
-    floatCtx.putImageData(pickedPixels, 0, 0);
-
+    floatCtx.putImageData(layerWorkCtx.getImageData(selRect.x, selRect.y, selRect.w, selRect.h), 0, 0);
     layerWorkCtx.clearRect(selRect.x, selRect.y, selRect.w, selRect.h);
     baseImageData = layerWorkCtx.getImageData(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
-
     layerWorkCtx.drawImage(floatCanvas, selRect.x, selRect.y);
     compositeActiveCanvasWithWork(currentFrame);
-
     selState = "selected";
     selectionBox?.classList.add("ready-to-move");
-  } else if (selState === "moving") {
+  } else if (selState === "moving" || selState === "resizing") {
+    activeHandle = null;
+    resizeStartRect = null;
+    resizeStartPos = null;
+    resizeStartLassoPoints = null;
     selState = "selected";
     frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
-    frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(
-      0,
-      0,
-      layerWorkCanvas.width,
-      layerWorkCanvas.height
-    );
+    frames[currentFrame][activeLayer] = layerWorkCtx.getImageData(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
     saveCurrentFrame();
     updateSingleThumbnail(currentFrame);
   }
 });
 
-// --- 2. Layers, Frame Storage, Onion Skin & Visible Timeline ---
+// --- 2. Layers & Timeline ---
 function addLayer(customName) {
   if (playTimer || activeProjectIsCommunity) return;
   commitSelection();
   saveCurrentFrame();
   recordHistory();
-
-  const nextIndex = layers.length + 1;
-  const layerName = customName || `Layer ${nextIndex}`;
-  layers.push({ name: layerName, visible: true });
-
+  layers.push({ name: customName || `Layer ${layers.length + 1}`, visible: true });
   frames.forEach((frameLayers, idx) => {
     const normalized = ensureFrameHasAllLayers(frameLayers);
     normalized[layers.length - 1] = blankImageData();
     frames[idx] = normalized;
   });
-
   activeLayer = layers.length - 1;
   loadFrame(currentFrame, true);
   scheduleProjectSave();
@@ -998,10 +884,7 @@ function startRenameLayer(index) {
   renamingLayerIndex = index;
   renderLayerBar();
   const input = layerTimelineBar?.querySelector(`.layer-rename-input[data-layer-index="${index}"]`);
-  if (input) {
-    input.focus();
-    input.select();
-  }
+  if (input) { input.focus(); input.select(); }
 }
 
 function finishRenameLayer(index, nextValue, commit = true) {
@@ -1018,38 +901,19 @@ function finishRenameLayer(index, nextValue, commit = true) {
   renderLayerBar();
 }
 
-function renameLayer(index) {
-  startRenameLayer(index);
-}
-
-function drawSingleLayerThumb(thumbCanvas, imgData) {
-  const tCtx = thumbCanvas.getContext("2d");
-  tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
-  if (!imgData) return;
-  helperCtx.putImageData(imgData, 0, 0);
-  tCtx.drawImage(helperCanvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
-}
-
 function renderLayerBar() {
   if (!layerTimelineBar) return;
   layerTimelineBar.innerHTML = "";
-
   const grid = document.createElement("div");
   grid.className = "layer-frame-grid";
-
-  const safeLayers = Array.isArray(layers) && layers.length > 0
-    ? layers
-    : [{ name: "Layer 1", visible: true }];
+  const safeLayers = Array.isArray(layers) && layers.length > 0 ? layers : [{ name: "Layer 1", visible: true }];
 
   safeLayers.forEach((layer, layerIdx) => {
     const row = document.createElement("div");
     row.className = "layer-grid-row";
 
     const labelCard = document.createElement("div");
-    labelCard.className =
-      "layer-label-card" +
-      (layerIdx === activeLayer ? " active" : "") +
-      (layer.visible === false ? " hidden-layer" : "");
+    labelCard.className = "layer-label-card" + (layerIdx === activeLayer ? " active" : "") + (layer.visible === false ? " hidden-layer" : "");
 
     if (renamingLayerIndex === layerIdx) {
       const renameInput = document.createElement("input");
@@ -1058,32 +922,20 @@ function renderLayerBar() {
       renameInput.dataset.layerIndex = String(layerIdx);
       renameInput.value = layer.name || `Layer ${layerIdx + 1}`;
       renameInput.maxLength = 32;
-      renameInput.setAttribute("aria-label", `Rename ${layer.name || `Layer ${layerIdx + 1}`}`);
       renameInput.onkeydown = (e) => {
         e.stopPropagation();
-        if (e.key === "Enter") {
-          e.preventDefault();
-          finishRenameLayer(layerIdx, renameInput.value, true);
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          finishRenameLayer(layerIdx, renameInput.value, false);
-        }
+        if (e.key === "Enter") { e.preventDefault(); finishRenameLayer(layerIdx, renameInput.value, true); }
+        else if (e.key === "Escape") { e.preventDefault(); finishRenameLayer(layerIdx, renameInput.value, false); }
       };
-      renameInput.onblur = () => {
-        finishRenameLayer(layerIdx, renameInput.value, true);
-      };
+      renameInput.onblur = () => finishRenameLayer(layerIdx, renameInput.value, true);
       labelCard.appendChild(renameInput);
     } else {
       const selectBtnChip = document.createElement("button");
       selectBtnChip.type = "button";
       selectBtnChip.className = "layer-label-select";
       selectBtnChip.textContent = (layer.name || `Layer ${layerIdx + 1}`).toLowerCase();
-      selectBtnChip.title = `Select ${layer.name || `Layer ${layerIdx + 1}`} (double-click to rename)`;
       selectBtnChip.onclick = () => selectLayer(layerIdx);
-      selectBtnChip.ondblclick = (e) => {
-        e.stopPropagation();
-        startRenameLayer(layerIdx);
-      };
+      selectBtnChip.ondblclick = (e) => { e.stopPropagation(); startRenameLayer(layerIdx); };
       labelCard.appendChild(selectBtnChip);
     }
 
@@ -1091,28 +943,14 @@ function renderLayerBar() {
     renameBtn.type = "button";
     renameBtn.className = "layer-label-rename";
     renameBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
-    renameBtn.title = `Rename ${layer.name || `Layer ${layerIdx + 1}`}`;
-    renameBtn.setAttribute("aria-label", renameBtn.title);
     renameBtn.disabled = Boolean(playTimer) || activeProjectIsCommunity;
-    renameBtn.onclick = (e) => {
-      e.stopPropagation();
-      startRenameLayer(layerIdx);
-    };
+    renameBtn.onclick = (e) => { e.stopPropagation(); startRenameLayer(layerIdx); };
 
     const visBtn = document.createElement("button");
     visBtn.type = "button";
     visBtn.className = "layer-label-vis";
-    visBtn.innerHTML = layer.visible !== false
-      ? '<i class="fa-solid fa-eye"></i>'
-      : '<i class="fa-solid fa-eye-slash"></i>';
-    visBtn.title = layer.visible !== false
-      ? `Hide ${layer.name || `Layer ${layerIdx + 1}`}`
-      : `Show ${layer.name || `Layer ${layerIdx + 1}`}`;
-    visBtn.setAttribute("aria-label", visBtn.title);
-    visBtn.onclick = (e) => {
-      e.stopPropagation();
-      toggleLayerVisibility(layerIdx);
-    };
+    visBtn.innerHTML = layer.visible !== false ? '<i class="fa-solid fa-eye"></i>' : '<i class="fa-solid fa-eye-slash"></i>';
+    visBtn.onclick = (e) => { e.stopPropagation(); toggleLayerVisibility(layerIdx); };
 
     labelCard.append(renameBtn, visBtn);
     row.appendChild(labelCard);
@@ -1121,20 +959,14 @@ function renderLayerBar() {
       const normalized = ensureFrameHasAllLayers(frameLayers);
       const cell = document.createElement("button");
       cell.type = "button";
-      cell.className =
-        "layer-frame-cell" +
-        (frameIdx === currentFrame ? " active-frame" : "") +
-        (frameIdx === currentFrame && layerIdx === activeLayer ? " active-cell" : "");
+      cell.className = "layer-frame-cell" + (frameIdx === currentFrame ? " active-frame" : "") + (frameIdx === currentFrame && layerIdx === activeLayer ? " active-cell" : "");
       cell.dataset.frameIndex = String(frameIdx);
       cell.dataset.layerIndex = String(layerIdx);
-      cell.title = `${layer.name || `Layer ${layerIdx + 1}`} · Frame ${frameIdx + 1}`;
-
       const thumb = document.createElement("canvas");
       thumb.width = 104;
       thumb.height = 62;
       drawSingleLayerThumb(thumb, normalized[layerIdx]);
       cell.appendChild(thumb);
-
       cell.onclick = () => {
         if (playTimer) return;
         commitSelection();
@@ -1142,7 +974,6 @@ function renderLayerBar() {
         activeLayer = layerIdx;
         loadFrame(frameIdx, true);
       };
-
       row.appendChild(cell);
     });
 
@@ -1151,112 +982,70 @@ function renderLayerBar() {
       addFrameCell.type = "button";
       addFrameCell.className = "grid-add-frame-btn";
       addFrameCell.textContent = "+";
-      addFrameCell.title = "Add Blank Frame";
-      addFrameCell.setAttribute("aria-label", "Add Blank Frame");
       addFrameCell.disabled = Boolean(playTimer) || activeProjectIsCommunity;
       addFrameCell.onclick = () => addBlankFrame();
       row.appendChild(addFrameCell);
     }
-
     grid.appendChild(row);
   });
 
   const footerRow = document.createElement("div");
   footerRow.className = "layer-grid-footer";
-
   const addLayerChipBtn = document.createElement("button");
   addLayerChipBtn.type = "button";
   addLayerChipBtn.id = "addLayerBtn";
   addLayerChipBtn.className = "layer-add-btn";
   addLayerChipBtn.textContent = "+";
-  addLayerChipBtn.title = "Add Layer";
-  addLayerChipBtn.setAttribute("aria-label", "Add Layer");
   addLayerChipBtn.disabled = Boolean(playTimer) || activeProjectIsCommunity;
   addLayerChipBtn.onclick = () => addLayer();
-
   footerRow.appendChild(addLayerChipBtn);
   grid.appendChild(footerRow);
-
   layerTimelineBar.appendChild(grid);
 }
 
-document.getElementById("addLayerBtn")?.addEventListener("click", () => addLayer());
-
 function saveCurrentFrame() {
-  if (!frames[currentFrame]) {
-    frames[currentFrame] = createFrameLayers();
-  }
+  if (!frames[currentFrame]) frames[currentFrame] = createFrameLayers();
   frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
   scheduleProjectSave();
-}
-
-function setTimelineStripHidden(hidden = true) {
-  if (timelineStrip) {
-    timelineStrip.hidden = Boolean(hidden);
-  }
 }
 
 function renderTimeline() {
   renderLayerBar();
   if (!timelineStrip || timelineStrip.hidden) return;
   timelineStrip.innerHTML = "";
-
   frames.forEach((frameLayers, index) => {
     const card = document.createElement("div");
     card.className = "frame-card" + (index === currentFrame ? " active" : "");
     card.dataset.index = index;
-
     const thumb = document.createElement("canvas");
     thumb.width = 104;
     thumb.height = 62;
     drawThumbImage(thumb, frameLayers);
-
     const badge = document.createElement("span");
     badge.className = "frame-number";
     badge.textContent = index + 1;
-
-    const layerTag = document.createElement("span");
-    layerTag.className = "frame-layer-count";
-    layerTag.textContent = `${layers.length}L`;
-    layerTag.title = `${layers.length} ${layers.length === 1 ? "layer" : "layers"}`;
-
-    card.append(thumb, badge, layerTag);
+    card.append(thumb, badge);
     card.onclick = () => {
       if (playTimer) return;
       commitSelection();
       saveCurrentFrame();
       loadFrame(index);
     };
-
     timelineStrip.appendChild(card);
   });
-
-  const addCard = document.createElement("button");
-  addCard.className = "add-card";
-  addCard.title = "Add Blank Frame";
-  addCard.textContent = "+";
-  addCard.onclick = addBlankFrame;
-  timelineStrip.appendChild(addCard);
-
-  scrollToActiveFrame();
 }
 
 function updateSingleThumbnail(index) {
   if (timelineStrip) {
     const card = timelineStrip.querySelector(`.frame-card[data-index="${index}"]`);
-    if (card) {
-      const thumb = card.querySelector("canvas");
-      drawThumbImage(thumb, frames[index]);
-    }
+    if (card) drawThumbImage(card.querySelector("canvas"), frames[index]);
   }
   if (layerTimelineBar && frames[index]) {
     const normalized = ensureFrameHasAllLayers(frames[index]);
     layerTimelineBar.querySelectorAll(`.layer-frame-cell[data-frame-index="${index}"]`).forEach((cell) => {
       const lIdx = Number(cell.dataset.layerIndex);
       const thumb = cell.querySelector("canvas");
-      if (thumb && Number.isFinite(lIdx)) {
-        drawSingleLayerThumb(thumb, normalized[lIdx]);
-      }
+      if (thumb && Number.isFinite(lIdx)) drawSingleLayerThumb(thumb, normalized[lIdx]);
     });
   }
 }
@@ -1268,49 +1057,22 @@ function drawThumbImage(thumbCanvas, frameLayers) {
   tCtx.drawImage(helperCanvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
 }
 
-function scrollToActiveFrame() {
-  if (!timelineStrip) return;
-  const activeCard = timelineStrip.querySelector(".frame-card.active");
-  if (activeCard) {
-    activeCard.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
-  }
-}
-
 function loadFrame(index, rebuildStrip = false) {
   currentFrame = Math.min(Math.max(0, index), frames.length - 1);
   frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
   renderActiveLayerWorkCanvas(currentFrame, activeLayer);
   compositeFrame(ctx, frames[currentFrame]);
-
   onionCtx.clearRect(0, 0, onionCanvas.width, onionCanvas.height);
-  if (onionEnabled && currentFrame > 0 && !playTimer) {
-    compositeFrame(onionCtx, frames[currentFrame - 1]);
-  }
-
+  if (onionEnabled && currentFrame > 0 && !playTimer) compositeFrame(onionCtx, frames[currentFrame - 1]);
   const frameIndicator = document.getElementById("frameIndicator");
-  if (frameIndicator) {
-    frameIndicator.textContent = `Frame ${currentFrame + 1} / ${frames.length}`;
-  }
-
-  if (rebuildStrip) {
-    renderTimeline();
-  } else {
-    renderLayerBar();
-    timelineStrip?.querySelectorAll(".frame-card").forEach((card, i) => {
-      card.classList.toggle("active", i === currentFrame);
-    });
-    scrollToActiveFrame();
-  }
+  if (frameIndicator) frameIndicator.textContent = `Frame ${currentFrame + 1} / ${frames.length}`;
+  if (rebuildStrip) renderTimeline();
+  else renderLayerBar();
 }
-
 // --- 3. Timeline & Tool Actions ---
 function updatePenStabilizerUI() {
-  if (penStabilizerControl) {
-    penStabilizerControl.hidden = tool !== "pen";
-  }
-  if (penStabilizerValue && penStabilizerInput) {
-    penStabilizerValue.textContent = `${Number(penStabilizerInput.value) || 0}%`;
-  }
+  if (penStabilizerControl) penStabilizerControl.hidden = tool !== "pen";
+  if (penStabilizerValue && penStabilizerInput) penStabilizerValue.textContent = `${Number(penStabilizerInput.value) || 0}%`;
 }
 
 function setTool(selected) {
@@ -1335,125 +1097,75 @@ function addBlankFrame() {
   scheduleProjectSave();
 }
 
-const penBtn = document.getElementById("penBtn");
-if (penBtn) {
-  penBtn.onclick = () => {
-    commitSelection();
-    setTool("pen");
-  };
-}
-
-const eraserBtn = document.getElementById("eraserBtn");
-if (eraserBtn) {
-  eraserBtn.onclick = () => {
-    commitSelection();
-    setTool("eraser");
-  };
-}
-
-const onionBtn = document.getElementById("onionBtn");
-if (onionBtn) {
-  onionBtn.onclick = (e) => {
-    onionEnabled = !onionEnabled;
-    e.target.textContent = `Onion Skin: ${onionEnabled ? "ON" : "OFF"}`;
-    e.target.classList.toggle("active", onionEnabled);
-    loadFrame(currentFrame);
-  };
-}
-
-const clearBtn = document.getElementById("clearBtn");
-if (clearBtn) {
-  clearBtn.onclick = () => {
-    if (playTimer || activeProjectIsCommunity) return;
-    commitSelection();
-    saveCurrentFrame();
-    recordHistory();
-    frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
-    frames[currentFrame][activeLayer] = blankImageData();
-    renderActiveLayerWorkCanvas(currentFrame, activeLayer);
-    compositeFrame(ctx, frames[currentFrame]);
-    saveCurrentFrame();
-    updateSingleThumbnail(currentFrame);
-  };
-}
-
-const prevBtn = document.getElementById("prevBtn");
-if (prevBtn) {
-  prevBtn.onclick = () => {
-    if (currentFrame > 0) {
-      commitSelection();
-      saveCurrentFrame();
-      loadFrame(currentFrame - 1);
-    }
-  };
-}
-
-const nextBtn = document.getElementById("nextBtn");
-if (nextBtn) {
-  nextBtn.onclick = () => {
-    if (currentFrame < frames.length - 1) {
-      commitSelection();
-      saveCurrentFrame();
-      loadFrame(currentFrame + 1);
-    }
-  };
-}
-
-const dupFrameBtn = document.getElementById("dupFrameBtn");
-if (dupFrameBtn) {
-  dupFrameBtn.onclick = () => {
-    if (playTimer || activeProjectIsCommunity) return;
-    commitSelection();
-    saveCurrentFrame();
-    recordHistory();
-    const copy = ensureFrameHasAllLayers(frames[currentFrame]).map((imgData) => cloneImageData(imgData));
-    frames.splice(currentFrame + 1, 0, copy);
-    loadFrame(currentFrame + 1, true);
-    scheduleProjectSave();
-  };
-}
-
-const delFrameBtn = document.getElementById("delFrameBtn");
-if (delFrameBtn) {
-  delFrameBtn.onclick = () => {
-    if (playTimer || frames.length === 1 || activeProjectIsCommunity) return;
-    commitSelection();
-    saveCurrentFrame();
-    recordHistory();
-    frames.splice(currentFrame, 1);
-    loadFrame(Math.max(0, currentFrame - 1), true);
-    scheduleProjectSave();
-  };
-}
+document.getElementById("penBtn")?.addEventListener("click", () => { commitSelection(); setTool("pen"); });
+document.getElementById("eraserBtn")?.addEventListener("click", () => { commitSelection(); setTool("eraser"); });
+document.getElementById("onionBtn")?.addEventListener("click", (e) => {
+  onionEnabled = !onionEnabled;
+  e.target.textContent = `Onion Skin: ${onionEnabled ? "ON" : "OFF"}`;
+  e.target.classList.toggle("active", onionEnabled);
+  loadFrame(currentFrame);
+});
+document.getElementById("clearBtn")?.addEventListener("click", () => {
+  if (playTimer || activeProjectIsCommunity) return;
+  commitSelection();
+  saveCurrentFrame();
+  recordHistory();
+  frames[currentFrame] = ensureFrameHasAllLayers(frames[currentFrame]);
+  frames[currentFrame][activeLayer] = blankImageData();
+  renderActiveLayerWorkCanvas(currentFrame, activeLayer);
+  compositeFrame(ctx, frames[currentFrame]);
+  saveCurrentFrame();
+  updateSingleThumbnail(currentFrame);
+});
+document.getElementById("prevBtn")?.addEventListener("click", () => {
+  if (currentFrame > 0) { commitSelection(); saveCurrentFrame(); loadFrame(currentFrame - 1); }
+});
+document.getElementById("nextBtn")?.addEventListener("click", () => {
+  if (currentFrame < frames.length - 1) { commitSelection(); saveCurrentFrame(); loadFrame(currentFrame + 1); }
+});
+document.getElementById("dupFrameBtn")?.addEventListener("click", () => {
+  if (playTimer || activeProjectIsCommunity) return;
+  commitSelection();
+  saveCurrentFrame();
+  recordHistory();
+  const copy = ensureFrameHasAllLayers(frames[currentFrame]).map((imgData) => cloneImageData(imgData));
+  frames.splice(currentFrame + 1, 0, copy);
+  loadFrame(currentFrame + 1, true);
+  scheduleProjectSave();
+});
+document.getElementById("delFrameBtn")?.addEventListener("click", () => {
+  if (playTimer || frames.length === 1 || activeProjectIsCommunity) return;
+  commitSelection();
+  saveCurrentFrame();
+  recordHistory();
+  frames.splice(currentFrame, 1);
+  loadFrame(Math.max(0, currentFrame - 1), true);
+  scheduleProjectSave();
+});
 
 // --- 4. Playback Loop ---
-const playBtn = document.getElementById("playBtn");
-if (playBtn) {
-  playBtn.onclick = (e) => {
-    if (playTimer) {
-      clearInterval(playTimer);
-      playTimer = null;
-      bgAudio?.pause();
-      e.target.textContent = "Play";
-      loadFrame(currentFrame);
-      updateHistoryButtons();
-    } else {
-      commitSelection();
-      saveCurrentFrame();
-      onionCtx.clearRect(0, 0, onionCanvas.width, onionCanvas.height);
-      e.target.textContent = "Stop";
-      if (bgAudio?.src) {
-        if (bgAudio.ended) bgAudio.currentTime = 0;
-        bgAudio.play().catch(() => {});
-      }
-      const fps = Math.max(1, Number(document.getElementById("fpsInput")?.value) || 12);
-      playTimer = setInterval(() => {
-        loadFrame((currentFrame + 1) % frames.length);
-      }, 1000 / fps);
-      updateHistoryButtons();
+document.getElementById("playBtn")?.addEventListener("click", (e) => {
+  if (playTimer) {
+    clearInterval(playTimer);
+    playTimer = null;
+    bgAudio?.pause();
+    e.target.textContent = "Play";
+    loadFrame(currentFrame);
+    updateHistoryButtons();
+  } else {
+    commitSelection();
+    saveCurrentFrame();
+    onionCtx.clearRect(0, 0, onionCanvas.width, onionCanvas.height);
+    e.target.textContent = "Stop";
+    if (bgAudio?.src) {
+      if (bgAudio.ended) bgAudio.currentTime = 0;
+      bgAudio.play().catch(() => {});
     }
-  };
-}
+    const fps = Math.max(1, Number(document.getElementById("fpsInput")?.value) || 12);
+    playTimer = setInterval(() => loadFrame((currentFrame + 1) % frames.length), 1000 / fps);
+    updateHistoryButtons();
+  }
+});
 
 renderTimeline();
 updateHistoryButtons();
@@ -1461,45 +1173,27 @@ updateHistoryButtons();
 // --- 5. Brush Cursor Ring ---
 function updateBrushCursor(e) {
   if (!brushCursor || !brushSizeInput) return;
-  if (playTimer || activeProjectIsCommunity) {
-    brushCursor.hidden = true;
-    return;
-  }
-
+  if (playTimer || activeProjectIsCommunity) { brushCursor.hidden = true; return; }
   const rect = drawCanvas.getBoundingClientRect();
   const scale = rect.width / drawCanvas.width;
-  const isToolSelection = tool === "select" || tool === "lasso";
-  const diameter = isToolSelection ? 18 : Math.max(2, Number(brushSizeInput.value) * scale);
-
+  const diameter = (tool === "select" || tool === "lasso") ? 18 : Math.max(2, Number(brushSizeInput.value) * scale);
   brushCursor.style.width = `${diameter}px`;
   brushCursor.style.height = `${diameter}px`;
-
   if (e) {
     brushCursor.style.left = `${e.clientX - rect.left}px`;
     brushCursor.style.top = `${e.clientY - rect.top}px`;
   }
-
-  brushCursor.style.backgroundColor =
-    tool === "eraser" ? "rgba(255, 255, 255, 0.35)" : "transparent";
-
+  brushCursor.style.backgroundColor = tool === "eraser" ? "rgba(255, 255, 255, 0.35)" : "transparent";
   brushCursor.hidden = false;
 }
 
 drawCanvas.addEventListener("pointerenter", updateBrushCursor);
 drawCanvas.addEventListener("pointermove", updateBrushCursor);
-drawCanvas.addEventListener("pointerleave", () => {
-  if (brushCursor && !activeProjectIsCommunity) updateBrushCursor();
-});
-
-brushSizeInput?.addEventListener("input", () => {
-  updateBrushCursor();
-});
-
+brushSizeInput?.addEventListener("input", () => updateBrushCursor());
 drawCanvas.addEventListener("wheel", (e) => {
   if (!brushSizeInput) return;
   e.preventDefault();
-  const step = e.deltaY < 0 ? 1 : -1;
-  brushSizeInput.value = Math.min(30, Math.max(1, Number(brushSizeInput.value) + step));
+  brushSizeInput.value = Math.min(30, Math.max(1, Number(brushSizeInput.value) + (e.deltaY < 0 ? 1 : -1)));
   updateBrushCursor(e);
 }, { passive: false });
 
@@ -1533,9 +1227,7 @@ async function getFFmpeg() {
       const ffmpeg = new FFmpeg();
       const ffmpegBaseURL = `${FFMPEG_CDN}/@ffmpeg/ffmpeg@${FFMPEG_VERSION}/dist/esm`;
       const coreURL = `${FFMPEG_CDN}/@ffmpeg/core@${FFMPEG_CORE_VERSION}/dist/umd`;
-      const classWorkerURL = URL.createObjectURL(new Blob([
-        `import "${ffmpegBaseURL}/worker.js";`
-      ], { type: "text/javascript" }));
+      const classWorkerURL = URL.createObjectURL(new Blob([`import "${ffmpegBaseURL}/worker.js";`], { type: "text/javascript" }));
       try {
         await ffmpeg.load({
           classWorkerURL,
@@ -1556,7 +1248,6 @@ async function getFFmpeg() {
       return ffmpeg;
     })();
   }
-
   try {
     ffmpegInstance = await ffmpegLoadPromise;
     return ffmpegInstance;
@@ -1569,15 +1260,8 @@ async function getFFmpeg() {
 function canvasToPngBytes(canvas) {
   return new Promise((resolve, reject) => {
     canvas.toBlob(async (blob) => {
-      if (!blob) {
-        reject(new Error("Could not encode an animation frame."));
-        return;
-      }
-      try {
-        resolve(new Uint8Array(await blob.arrayBuffer()));
-      } catch (error) {
-        reject(error);
-      }
+      if (!blob) return reject(new Error("Could not encode an animation frame."));
+      try { resolve(new Uint8Array(await blob.arrayBuffer())); } catch (error) { reject(error); }
     }, "image/png");
   });
 }
@@ -1607,133 +1291,33 @@ async function encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps) {
   const exportCtx = exportCanvas.getContext("2d");
   const framePattern = `frame-${jobId}-%06d.png`;
   const outputPath = `animation-${jobId}.${format.extension}`;
-
   try {
     for (let index = 0; index < frames.length; index++) {
       if (exportStatus) exportStatus.textContent = `Preparing frames ${index + 1}/${frames.length}...`;
       renderExportFrame(exportCtx, frames[index], exportCanvas.width, exportCanvas.height);
-
       const framePath = `frame-${jobId}-${String(index).padStart(6, "0")}.png`;
       await ffmpeg.writeFile(framePath, await canvasToPngBytes(exportCanvas));
       filesToClean.push(framePath);
     }
-
-    const args = [
-      "-framerate", String(fps),
-      "-start_number", "0",
-      "-i", framePattern,
-      "-frames:v", String(frames.length)
-    ];
-
+    const args = ["-framerate", String(fps), "-start_number", "0", "-i", framePattern, "-frames:v", String(frames.length)];
     if (format.extension === "gif") {
-      args.push(
-        "-filter_complex", "[0:v]split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
-        "-loop", "0",
-        "-f", format.muxer,
-        outputPath
-      );
+      args.push("-filter_complex", "[0:v]split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse", "-loop", "0", "-f", format.muxer, outputPath);
     } else {
       const codecArguments = format.extension === "webm"
         ? ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "0", "-crf", "32"]
-        : format.extension === "avi"
-          ? ["-c:v", "mpeg4", "-q:v", "5"]
-          : ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "23"];
+        : format.extension === "avi" ? ["-c:v", "mpeg4", "-q:v", "5"] : ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "23"];
       args.push("-pix_fmt", "yuv420p", ...codecArguments, "-f", format.muxer, outputPath);
     }
-
     filesToClean.push(outputPath);
     if (exportStatus) exportStatus.textContent = "Encoding animation...";
     const exitCode = await ffmpeg.exec(args);
     if (exitCode !== 0) throw new Error(`Encoder exited with code ${exitCode}.`);
-
     const output = await ffmpeg.readFile(outputPath);
-    if (!(output instanceof Uint8Array)) throw new Error("The encoder returned an invalid file.");
     return { blob: new Blob([output], { type: format.mimeType }), extension: format.extension, mimeType: format.mimeType };
   } finally {
     for (const path of filesToClean) {
-      try {
-        await ffmpeg.deleteFile(path);
-      } catch (error) {
-        console.warn(`Could not remove temporary encoder file ${path}.`, error);
-      }
+      try { await ffmpeg.deleteFile(path); } catch (_) {}
     }
-  }
-}
-
-function pickSupportedRecorderMime(preferredExt) {
-  if (typeof MediaRecorder === "undefined") return null;
-  const candidates = preferredExt === "mp4"
-    ? ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
-    : ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"];
-  for (const mime of candidates) {
-    if (typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(mime)) {
-      return mime;
-    }
-  }
-  return "";
-}
-
-async function encodeAnimationFallback(format, dimensions, fps) {
-  const exportCanvas = document.createElement("canvas");
-  exportCanvas.width = dimensions.width;
-  exportCanvas.height = dimensions.height;
-  const exportCtx = exportCanvas.getContext("2d");
-
-  const mimeType = pickSupportedRecorderMime(format.extension);
-  if (typeof exportCanvas.captureStream === "function" && mimeType !== null) {
-    if (exportStatus) exportStatus.textContent = "Recording animation in browser...";
-    const stream = exportCanvas.captureStream(fps);
-    const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-    const chunks = [];
-
-    const blob = await new Promise((resolve, reject) => {
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunks.push(e.data);
-      };
-      recorder.onerror = () => reject(new Error("Browser recording failed."));
-      recorder.onstop = () => {
-        const finalMime = recorder.mimeType || mimeType || "video/webm";
-        resolve(new Blob(chunks, { type: finalMime }));
-      };
-
-      recorder.start();
-      const frameIntervalMs = 1000 / fps;
-      let idx = 0;
-
-      const drawNext = () => {
-        if (idx >= frames.length) {
-          setTimeout(() => recorder.stop(), Math.max(50, frameIntervalMs));
-          return;
-        }
-        if (exportStatus) exportStatus.textContent = `Rendering frame ${idx + 1}/${frames.length}...`;
-        renderExportFrame(exportCtx, frames[idx], exportCanvas.width, exportCanvas.height);
-        idx++;
-        setTimeout(drawNext, frameIntervalMs);
-      };
-
-      drawNext();
-    });
-
-    const outExt = (recorder.mimeType || mimeType || "").includes("mp4") ? "mp4" : "webm";
-    return { blob, extension: outExt, mimeType: blob.type || "video/webm" };
-  }
-
-  if (exportStatus) exportStatus.textContent = "Video encoder unavailable; exporting frame 1 as PNG...";
-  renderExportFrame(exportCtx, frames[0], exportCanvas.width, exportCanvas.height);
-  const pngBlob = await new Promise((resolve, reject) => {
-    exportCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not export PNG."))), "image/png");
-  });
-  return { blob: pngBlob, extension: "png", mimeType: "image/png" };
-}
-
-async function encodeAnimation(format, dimensions, fps) {
-  try {
-    if (exportStatus) exportStatus.textContent = "Loading encoder (about 35 MB on the first export)...";
-    const ffmpeg = await getFFmpeg();
-    return await encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps);
-  } catch (ffmpegError) {
-    console.warn("FFmpeg core unavailable, falling back to browser recorder:", ffmpegError);
-    return await encodeAnimationFallback(format, dimensions, fps);
   }
 }
 
@@ -1741,550 +1325,226 @@ exportBtn?.addEventListener("click", () => {
   if (playTimer || isExporting || !exportDialog) return;
   commitSelection();
   saveCurrentFrame();
-  if (exportStatus) {
-    exportStatus.textContent = "";
-    delete exportStatus.dataset.error;
-  }
+  if (exportStatus) { exportStatus.textContent = ""; delete exportStatus.dataset.error; }
   exportDialog.showModal();
 });
-
-cancelExportBtn?.addEventListener("click", () => {
-  if (!isExporting && exportDialog) exportDialog.close();
-});
-
-exportDialog?.addEventListener("cancel", (event) => {
-  if (isExporting) event.preventDefault();
-});
-
+cancelExportBtn?.addEventListener("click", () => { if (!isExporting && exportDialog) exportDialog.close(); });
 confirmExportBtn?.addEventListener("click", async () => {
   if (isExporting || frames.length === 0 || !exportFormatInput || !exportResolutionInput) return;
-
   const format = exportFormats[exportFormatInput.value];
-  if (!format) {
-    if (exportStatus) {
-      exportStatus.textContent = "Choose a supported file type.";
-      exportStatus.dataset.error = "true";
-    }
-    return;
-  }
-
+  if (!format) return;
   isExporting = true;
   confirmExportBtn.disabled = true;
-  if (cancelExportBtn) cancelExportBtn.disabled = true;
-  exportFormatInput.disabled = true;
-  exportResolutionInput.disabled = true;
-  if (exportStatus) {
-    exportStatus.textContent = "Choose where to save the animation...";
-    delete exportStatus.dataset.error;
-  }
-
   try {
-    let fileHandle = null;
-    if (typeof window.showSaveFilePicker === "function") {
-      try {
-        fileHandle = await window.showSaveFilePicker({
-          suggestedName: `animation.${format.extension}`,
-          types: [{
-            description: `${format.extension.toUpperCase()} Animation`,
-            accept: { [format.mimeType]: [`.${format.extension}`] }
-          }]
-        });
-      } catch (error) {
-        if (error.name === "AbortError") {
-          if (exportStatus) exportStatus.textContent = "Export cancelled.";
-          return;
-        }
-        throw error;
-      }
-    }
-
     const dimensions = getExportDimensions(exportResolutionInput.value);
     const fps = Math.min(60, Math.max(1, Number(document.getElementById("fpsInput")?.value) || 12));
-    const exported = await encodeAnimation(format, dimensions, fps);
-
-    if (fileHandle) {
-      const writable = await fileHandle.createWritable();
-      await writable.write(exported.blob);
-      await writable.close();
-    } else {
-      const url = URL.createObjectURL(exported.blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `animation.${exported.extension}`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
-
-    if (exportStatus) {
-      exportStatus.textContent =
-        `Saved ${exported.extension.toUpperCase()} at ${dimensions.width} x ${dimensions.height}.`;
-    }
+    const ffmpeg = await getFFmpeg();
+    const exported = await encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps);
+    const url = URL.createObjectURL(exported.blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `animation.${exported.extension}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (exportStatus) exportStatus.textContent = `Saved ${exported.extension.toUpperCase()}.`;
   } catch (error) {
-    console.error("Animation export error:", error);
-    const message = error instanceof Error
-      ? error.message
-      : (typeof error === "string" ? error : (error && error.message) || JSON.stringify(error) || "Unknown error");
-    if (exportStatus) {
-      exportStatus.textContent = `Export failed: ${message}`;
-      exportStatus.dataset.error = "true";
-    }
+    if (exportStatus) { exportStatus.textContent = `Export failed: ${error.message}`; exportStatus.dataset.error = "true"; }
   } finally {
     isExporting = false;
     confirmExportBtn.disabled = false;
-    if (cancelExportBtn) cancelExportBtn.disabled = false;
-    exportFormatInput.disabled = false;
-    exportResolutionInput.disabled = false;
   }
 });
+// --- 8. Sidebar Tabs, Auth, Local Library & Submissions ---
+const AUTH_STORAGE_KEY = "astroping-auth-session";
+let currentAuthSession = (() => {
+  try { return JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || "null"); } catch { return null; }
+})();
 
-// --- 7. Project Import / Export & Audio ---
-function blobToDataUrl(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error || new Error("Unable to read project audio."));
-    reader.readAsDataURL(blob);
-  });
+let activeSeriesForEpisode = null;
+
+const tabMyProjectsBtn = document.getElementById("tabMyProjectsBtn");
+const tabSubmissionsBtn = document.getElementById("tabSubmissionsBtn");
+const panelMyProjects = document.getElementById("panelMyProjects");
+const panelSubmissions = document.getElementById("panelSubmissions");
+
+const authDialog = document.getElementById("authDialog");
+const authForm = document.getElementById("authForm");
+const authStatusText = document.getElementById("authStatusText");
+const openAuthDialogBtn = document.getElementById("openAuthDialogBtn");
+const signOutBtn = document.getElementById("signOutBtn");
+const authErrorStatus = document.getElementById("authErrorStatus");
+
+const submissionTypeInput = document.getElementById("submissionTypeInput");
+const submissionTypeRow = document.getElementById("submissionTypeRow");
+const episodeTitleRow = document.getElementById("episodeTitleRow");
+const seriesAuthWarning = document.getElementById("seriesAuthWarning");
+const submissionTitleInput = document.getElementById("submissionTitleInput");
+
+const videoPlayerDialog = document.getElementById("videoPlayerDialog");
+const communityVideoPlayer = document.getElementById("communityVideoPlayer");
+
+function switchHomeTab(tab) {
+  const showProjects = tab === "projects";
+  tabMyProjectsBtn?.classList.toggle("active", showProjects);
+  tabMyProjectsBtn?.setAttribute("aria-selected", String(showProjects));
+  tabSubmissionsBtn?.classList.toggle("active", !showProjects);
+  tabSubmissionsBtn?.setAttribute("aria-selected", String(!showProjects));
+  if (panelMyProjects) panelMyProjects.hidden = !showProjects;
+  if (panelSubmissions) panelSubmissions.hidden = showProjects;
 }
 
-function imageDataToDataUrl(imageData) {
-  helperCtx.putImageData(imageData, 0, 0);
-  return helperCanvas.toDataURL("image/png");
+tabMyProjectsBtn?.addEventListener("click", () => switchHomeTab("projects"));
+tabSubmissionsBtn?.addEventListener("click", () => switchHomeTab("submissions"));
+
+function getActiveAuthToken() {
+  return currentAuthSession?.access_token || communityDatabaseAnonKey;
 }
 
-function frameLayersToDataUrl(frameLayers) {
-  compositeFrame(helperCtx, frameLayers);
-  return helperCanvas.toDataURL("image/png");
-}
+function syncSubmissionTypeUI() {
+  const isEpisodeMode = Boolean(activeSeriesForEpisode);
+  const type = isEpisodeMode ? "series" : (submissionTypeInput?.value || "movie");
+  const isSignedIn = Boolean(currentAuthSession?.user);
 
-async function createProjectFile() {
-  const projectFrames = frames.map((frameLayers) => frameLayersToDataUrl(frameLayers));
-  const serializedLayers = frames.map((frameLayers) =>
-    ensureFrameHasAllLayers(frameLayers).map((imgData) => imageDataToDataUrl(imgData))
-  );
-  const audio = bgAudio.src
-    ? {
-        name: bgAudioFileName,
-        data: await blobToDataUrl(await fetch(bgAudio.src).then((response) => {
-          if (!response.ok) throw new Error("Unable to read the project's audio.");
-          return response.blob();
-        }))
-      }
-    : null;
+  if (submissionTypeRow) submissionTypeRow.hidden = isEpisodeMode;
+  if (episodeTitleRow) episodeTitleRow.hidden = type !== "series";
+  if (seriesAuthWarning) seriesAuthWarning.hidden = type !== "series" || isSignedIn;
+  if (submitProjectBtn) submitProjectBtn.disabled = type === "series" && !isSignedIn;
 
-  return new Blob([JSON.stringify({
-    format: "astroproj",
-    version: 1,
-    width: drawCanvas.width,
-    height: drawCanvas.height,
-    fps: Number(document.getElementById("fpsInput")?.value) || 12,
-    layers: cloneLayers(layers),
-    layerFrames: serializedLayers,
-    frames: projectFrames,
-    audio
-  })], { type: "application/json" });
-}
-
-exportProjectBtn?.addEventListener("click", async () => {
-  if (playTimer) return;
-
-  commitSelection();
-  saveCurrentFrame();
-
-  try {
-    let fileHandle = null;
-    if (typeof window.showSaveFilePicker === "function") {
-      try {
-        fileHandle = await window.showSaveFilePicker({
-          suggestedName: "animation.astroproj",
-          types: [{
-            description: "Astroping Project",
-            accept: { "application/json": [".astroproj"] }
-          }]
-        });
-      } catch (error) {
-        if (error.name === "AbortError") return;
-        throw error;
-      }
-    }
-
-    const projectFile = await createProjectFile();
-    if (fileHandle) {
-      const writable = await fileHandle.createWritable();
-      await writable.write(projectFile);
-      await writable.close();
+  if (submissionTitleInput) {
+    if (isEpisodeMode) {
+      submissionTitleInput.value = activeSeriesForEpisode.title;
+      submissionTitleInput.readOnly = true;
     } else {
-      const url = URL.createObjectURL(projectFile);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "animation.astroproj";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      submissionTitleInput.readOnly = false;
     }
-  } catch (error) {
-    alert(`Could not export project: ${error.message}`);
-  }
-});
-
-function decodeProjectAudio(audio) {
-  if (audio === null || audio === undefined) return null;
-  if (!audio || typeof audio.data !== "string") return null;
-  const match = /^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(audio.data);
-  if (!match) return null;
-  try {
-    const mimeType = match[1] || "audio/mpeg";
-    const binary = atob(match[2].replace(/\s+/g, ""));
-    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-    const safeName = typeof audio.name === "string" && audio.name.trim() ? audio.name : "audio";
-    return new File([bytes], safeName, { type: mimeType });
-  } catch {
-    return null;
   }
 }
 
-async function decodeProjectFrame(dataUrl) {
-  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) {
-    return blankImageData();
-  }
-
-  try {
-    const image = new Image();
-    image.src = dataUrl;
-    await image.decode();
-
-    const frameCanvas = document.createElement("canvas");
-    frameCanvas.width = drawCanvas.width;
-    frameCanvas.height = drawCanvas.height;
-    const frameCtx = frameCanvas.getContext("2d", { willReadFrequently: true });
-    frameCtx.drawImage(image, 0, 0, drawCanvas.width, drawCanvas.height);
-    return frameCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
-  } catch {
-    return blankImageData();
-  }
+function syncAuthUI() {
+  const user = currentAuthSession?.user;
+  if (authStatusText) authStatusText.textContent = user ? `Signed in: ${user.email}` : "Not signed in";
+  if (openAuthDialogBtn) openAuthDialogBtn.hidden = Boolean(user);
+  if (signOutBtn) signOutBtn.hidden = !user;
+  syncSubmissionTypeUI();
 }
 
-async function parseProjectFile(file) {
-  const rawText = typeof file === "string" ? file : await file.text();
-  const project = JSON.parse(rawText);
-  if (!project || typeof project !== "object") {
-    throw new Error("This project file could not be read.");
-  }
-  if (project.format && project.format !== "astroproj") {
-    throw new Error("This is not a supported .astroproj file.");
-  }
-
-  const rawFps = Number(project.fps);
-  const fps = Number.isFinite(rawFps) && rawFps >= 1 && rawFps <= 60 ? rawFps : 12;
-
-  const rawFrames = Array.isArray(project.frames) && project.frames.length > 0
-    ? project.frames
-    : [blankImageData()];
-
-  const audioFile = decodeProjectAudio(project.audio);
-  const parsedLayers = cloneLayers(project.layers);
-
-  let loadedFrames;
-  if (Array.isArray(project.layerFrames) && project.layerFrames.length === rawFrames.length) {
-    loadedFrames = await Promise.all(
-      project.layerFrames.map(async (layerUrls) => {
-        const imgs = await Promise.all(
-          (Array.isArray(layerUrls) ? layerUrls : []).map(decodeProjectFrame)
-        );
-        while (imgs.length < parsedLayers.length) {
-          imgs.push(blankImageData());
-        }
-        return imgs.slice(0, parsedLayers.length);
-      })
-    );
-  } else {
-    const flatFrames = await Promise.all(rawFrames.map(decodeProjectFrame));
-    loadedFrames = flatFrames.map((imgData) => {
-      const frameLayers = parsedLayers.map(() => blankImageData());
-      frameLayers[0] = imgData;
-      return frameLayers;
-    });
-  }
-
-  return { fps, layers: parsedLayers, frames: loadedFrames, audioFile };
-}
-
-const importMenuDialog = document.getElementById("importMenuDialog");
-const closeImportMenuBtn = document.getElementById("closeImportMenuBtn");
-const importProjectChoiceBtn = document.getElementById("importProjectChoiceBtn");
-const importImageChoiceBtn = document.getElementById("importImageChoiceBtn");
-const imageImportInput = document.getElementById("imageImportInput");
-
-importProjectBtn?.addEventListener("click", () => {
-  if (playTimer || activeProjectIsCommunity) return;
-  if (importMenuDialog) {
-    importMenuDialog.showModal();
-  } else if (projectInput) {
-    projectInput.click();
-  }
-});
-
-closeImportMenuBtn?.addEventListener("click", () => {
-  importMenuDialog?.close();
-});
-
-importProjectChoiceBtn?.addEventListener("click", () => {
-  importMenuDialog?.close();
-  if (!playTimer && projectInput) projectInput.click();
-});
-
-importImageChoiceBtn?.addEventListener("click", () => {
-  importMenuDialog?.close();
-  if (!playTimer && !activeProjectIsCommunity && imageImportInput) imageImportInput.click();
-});
-
-imageImportInput?.addEventListener("change", async () => {
-  const file = imageImportInput.files?.[0];
-  imageImportInput.value = "";
-  if (!file || playTimer || activeProjectIsCommunity) return;
-
-  try {
-    const objectUrl = URL.createObjectURL(file);
-    try {
-      const img = new Image();
-      img.src = objectUrl;
-      await img.decode();
-
-      commitSelection();
-      recordHistory();
-      renderActiveLayerWorkCanvas(currentFrame, activeLayer);
-
-      // Fit image inside the canvas while preserving aspect ratio
-      const scale = Math.min(1, drawCanvas.width / img.naturalWidth, drawCanvas.height / img.naturalHeight);
-      const drawW = Math.round(img.naturalWidth * scale);
-      const drawH = Math.round(img.naturalHeight * scale);
-      const drawX = Math.round((drawCanvas.width - drawW) / 2);
-      const drawY = Math.round((drawCanvas.height - drawH) / 2);
-
-      // Place imported image as a floating, free-transformable selection on the active layer
-      floatCanvas.width = drawW;
-      floatCanvas.height = drawH;
-      floatCtx.clearRect(0, 0, drawW, drawH);
-      floatCtx.drawImage(img, 0, 0, drawW, drawH);
-
-      baseImageData = layerWorkCtx.getImageData(0, 0, layerWorkCanvas.width, layerWorkCanvas.height);
-      layerWorkCtx.save();
-      layerWorkCtx.globalCompositeOperation = "source-over";
-      layerWorkCtx.drawImage(floatCanvas, drawX, drawY, drawW, drawH);
-      layerWorkCtx.restore();
-      compositeActiveCanvasWithWork(currentFrame);
-
-      selectionMode = "box";
-      setTool("select");
-      selRect = { x: drawX, y: drawY, w: drawW, h: drawH };
-      updateBoxUI();
-      if (selectionBox) {
-        selectionBox.hidden = false;
-        selectionBox.classList.add("ready-to-move");
-      }
-      selState = "selected";
-      selectionHistoryRecorded = true;
-    } finally {
-      URL.revokeObjectURL(objectUrl);
-    }
-  } catch (error) {
-    alert(`Could not import image: ${error.message}`);
-  }
-});
-
-projectInput?.addEventListener("change", async () => {
-  const file = projectInput.files[0];
-  projectInput.value = "";
-  if (!file) return;
-
-  try {
-    const project = await parseProjectFile(file);
-    commitSelection();
-    saveCurrentFrame();
-    layers = cloneLayers(project.layers);
-    activeLayer = 0;
-    frames = project.frames;
-    currentFrame = 0;
-    clearHistory();
-    const fpsInput = document.getElementById("fpsInput");
-    if (fpsInput) fpsInput.value = project.fps;
-    loadFrame(0, true);
-
-    if (project.audioFile) {
-      await loadAudioFile(project.audioFile);
-    } else {
-      clearAudioFile();
-    }
-    scheduleProjectSave();
-  } catch (error) {
-    alert(`Could not import project: ${error.message}`);
-  }
-});
-
-audioUploadBtn?.addEventListener("click", () => audioInput?.click());
-
-bgAudio.addEventListener("ended", () => {
-  if (!playTimer) return;
-  clearInterval(playTimer);
-  playTimer = null;
-  const playBtnEl = document.getElementById("playBtn");
-  if (playBtnEl) playBtnEl.textContent = "Play";
-  drawWaveform(1);
-  updateHistoryButtons();
-});
-
-async function loadAudioFile(file) {
-  bgAudio.pause();
-  if (bgAudioUrl) URL.revokeObjectURL(bgAudioUrl);
-  bgAudioUrl = URL.createObjectURL(file);
-  bgAudio.currentTime = 0;
-  bgAudio.src = bgAudioUrl;
-  bgAudioFileName = file.name;
-  if (audioFileName) audioFileName.textContent = file.name;
-  decodedAudioBuffer = null;
-  wavePeaks = [];
-  drawWaveform(0);
-
-  try {
-    const arrayBuffer = await file.arrayBuffer();
-    const tempCtx = new (window.AudioContext || window.webkitAudioContext)();
-    let audioBuffer;
-    try {
-      audioBuffer = await tempCtx.decodeAudioData(arrayBuffer);
-    } finally {
-      await tempCtx.close();
-    }
-    decodedAudioBuffer = audioBuffer;
-    extractPeaks(audioBuffer);
-    drawWaveform(0);
-  } catch (error) {
-    wavePeaks = [];
-    drawWaveform(0);
-    if (audioFileName) audioFileName.textContent = `${file.name} (could not decode)`;
-  }
-  scheduleProjectSave();
-}
-
-function clearAudioFile() {
-  bgAudio.pause();
-  if (bgAudioUrl) URL.revokeObjectURL(bgAudioUrl);
-  bgAudioUrl = null;
-  bgAudio.removeAttribute("src");
-  bgAudio.load();
-  bgAudioFileName = null;
-  decodedAudioBuffer = null;
-  wavePeaks = [];
-  if (audioFileName) audioFileName.textContent = "No audio";
-  drawWaveform(0);
-  scheduleProjectSave();
-}
-
-audioInput?.addEventListener("change", async (e) => {
-  const file = e.target.files[0];
-  if (file) await loadAudioFile(file);
-});
-
-function extractPeaks(audioBuffer) {
-  waveCanvas.width = Math.max(160, waveCanvas.clientWidth || 720);
-
-  const channelData = audioBuffer.getChannelData(0);
-  const totalBars = Math.floor(waveCanvas.width / 3);
-  const samplesPerBar = Math.floor(channelData.length / totalBars);
-
-  wavePeaks = [];
-  for (let i = 0; i < totalBars; i++) {
-    let max = 0;
-    const start = i * samplesPerBar;
-    for (let j = 0; j < samplesPerBar; j++) {
-      const val = Math.abs(channelData[start + j] || 0);
-      if (val > max) max = val;
-    }
-    wavePeaks.push(max);
-  }
-}
-
-function drawWaveform(progress = 0) {
-  const width = waveCanvas.width;
-  const height = waveCanvas.height;
-  waveCtx.clearRect(0, 0, width, height);
-
-  if (wavePeaks.length === 0) return;
-
-  const textColor = getComputedStyle(document.documentElement)
-    .getPropertyValue("--text-color")
-    .trim() || "#3b82f6";
-
-  const centerY = height / 2;
-
-  wavePeaks.forEach((peak, i) => {
-    const x = i * 3;
-    const barProgress = i / wavePeaks.length;
-    const barHeight = Math.max(2, peak * (height - 8));
-
-    waveCtx.globalAlpha = barProgress <= progress ? 1.0 : 0.35;
-    waveCtx.fillStyle = textColor;
-    waveCtx.fillRect(x, centerY - barHeight / 2, 2, barHeight);
+async function authRequest(endpoint, email, password) {
+  if (!isCommunityDatabaseConfigured()) throw new Error("Community database is not configured.");
+  const res = await fetch(`${communityDatabaseUrl}/auth/v1/${endpoint}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: communityDatabaseAnonKey },
+    body: JSON.stringify({ email, password })
   });
-
-  waveCtx.globalAlpha = 1.0;
-  waveCtx.fillStyle = "#ef4444";
-  waveCtx.fillRect(progress * width, 0, 2, height);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error_description || data.msg || "Authentication failed.");
+  return data;
 }
 
-function updateWaveformPlayhead() {
-  if (bgAudio.duration && !bgAudio.paused) {
-    drawWaveform(bgAudio.currentTime / bgAudio.duration);
-  }
-  requestAnimationFrame(updateWaveformPlayhead);
-}
-updateWaveformPlayhead();
-
-waveCanvas.addEventListener("click", (e) => {
-  if (!bgAudio.duration) return;
-  const rect = waveCanvas.getBoundingClientRect();
-  const clickProgress = (e.clientX - rect.left) / rect.width;
-  bgAudio.currentTime = clickProgress * bgAudio.duration;
-  drawWaveform(clickProgress);
+openAuthDialogBtn?.addEventListener("click", () => {
+  if (authErrorStatus) { authErrorStatus.textContent = ""; delete authErrorStatus.dataset.error; }
+  authDialog?.showModal();
+});
+document.getElementById("cancelAuthBtn")?.addEventListener("click", () => authDialog?.close());
+signOutBtn?.addEventListener("click", () => {
+  currentAuthSession = null;
+  localStorage.removeItem(AUTH_STORAGE_KEY);
+  syncAuthUI();
+  loadCommunityProjects();
 });
 
-if ("ResizeObserver" in window) {
-  new ResizeObserver(() => {
-    if (!decodedAudioBuffer) return;
-    extractPeaks(decodedAudioBuffer);
-    const progress = bgAudio.duration ? bgAudio.currentTime / bgAudio.duration : 0;
-    drawWaveform(progress);
-  }).observe(waveCanvas);
+authForm?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const email = document.getElementById("authEmailInput")?.value.trim() || "";
+  const password = document.getElementById("authPasswordInput")?.value || "";
+  try {
+    const data = await authRequest("token?grant_type=password", email, password);
+    currentAuthSession = data;
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(data));
+    authDialog?.close();
+    syncAuthUI();
+    loadCommunityProjects();
+  } catch (err) {
+    if (authErrorStatus) { authErrorStatus.textContent = err.message; authErrorStatus.dataset.error = "true"; }
+  }
+});
+
+document.getElementById("signUpBtn")?.addEventListener("click", async () => {
+  const email = document.getElementById("authEmailInput")?.value.trim() || "";
+  const password = document.getElementById("authPasswordInput")?.value || "";
+  if (!email || !password || password.length < 6) {
+    if (authErrorStatus) {
+      authErrorStatus.textContent = "Enter an email and a password of at least 6 characters.";
+      authErrorStatus.dataset.error = "true";
+    }
+    return;
+  }
+  try {
+    const data = await authRequest("signup", email, password);
+    if (data.access_token) {
+      currentAuthSession = data;
+      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(data));
+      authDialog?.close();
+      syncAuthUI();
+      loadCommunityProjects();
+    } else if (authErrorStatus) {
+      authErrorStatus.textContent = "Account created! Confirm your email if required, then sign in.";
+      authErrorStatus.dataset.error = "false";
+    }
+  } catch (err) {
+    if (authErrorStatus) { authErrorStatus.textContent = err.message; authErrorStatus.dataset.error = "true"; }
+  }
+});
+
+submissionTypeInput?.addEventListener("change", syncSubmissionTypeUI);
+document.getElementById("inlineSignInBtn")?.addEventListener("click", () => {
+  communitySubmissionDialog?.close();
+  authDialog?.showModal();
+});
+
+function openAddEpisodeDialog(series) {
+  if (!currentAuthSession?.user) { authDialog?.showModal(); return; }
+  activeSeriesForEpisode = series;
+  communitySubmissionForm?.reset();
+  setSubmissionStatus("");
+  const heading = document.getElementById("communitySubmissionTitle");
+  if (heading) heading.textContent = `Add episode to "${series.title}"`;
+  syncSubmissionTypeUI();
+  communitySubmissionDialog?.showModal();
 }
 
-// --- 8. Local Library & Community Gallery ---
+document.getElementById("closeVideoPlayerBtn")?.addEventListener("click", () => {
+  communityVideoPlayer?.pause();
+  videoPlayerDialog?.close();
+});
+
+function openCommunitySubmission(project) {
+  if (project.file_type === "mp4" && project.video_data) {
+    const titleEl = document.getElementById("videoPlayerTitle");
+    if (titleEl) titleEl.textContent = project.episode_title ? `${project.title} — ${project.episode_title}` : project.title;
+    if (communityVideoPlayer) communityVideoPlayer.src = project.video_data;
+    videoPlayerDialog?.showModal();
+    return;
+  }
+  openCommunityProject(project);
+}
+
 function isCommunityDatabaseConfigured() {
   if (!communityDatabaseUrl || !communityDatabaseAnonKey) return false;
-  try {
-    return new URL(communityDatabaseUrl).protocol === "https:";
-  } catch {
-    return false;
-  }
+  try { return new URL(communityDatabaseUrl).protocol === "https:"; } catch { return false; }
 }
 
 function communityDatabaseRequest(path, options = {}) {
   const headers = {
     apikey: communityDatabaseAnonKey,
-    ...(communityDatabaseAnonKey.startsWith("eyJ")
-      ? { Authorization: `Bearer ${communityDatabaseAnonKey}` }
-      : {}),
+    ...(communityDatabaseAnonKey.startsWith("eyJ") ? { Authorization: `Bearer ${communityDatabaseAnonKey}` } : {}),
     ...(options.headers || {})
   };
-  return fetch(`${communityDatabaseUrl}/rest/v1/${path}`, {
-    ...options,
-    headers
-  });
+  return fetch(`${communityDatabaseUrl}/rest/v1/${path}`, { ...options, headers });
 }
 
 function openProjectDatabase() {
-  if (!("indexedDB" in window)) {
-    return Promise.reject(new Error("This browser does not support local project storage."));
-  }
+  if (!("indexedDB" in window)) return Promise.reject(new Error("This browser does not support local project storage."));
   if (projectDatabasePromise) return projectDatabasePromise;
-
   projectDatabasePromise = new Promise((resolve, reject) => {
     const request = indexedDB.open(PROJECT_DATABASE, 1);
     request.onupgradeneeded = () => {
@@ -2294,11 +1554,7 @@ function openProjectDatabase() {
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error("Could not open project storage."));
-  }).catch((error) => {
-    projectDatabasePromise = null;
-    throw error;
-  });
-
+  }).catch((error) => { projectDatabasePromise = null; throw error; });
   return projectDatabasePromise;
 }
 
@@ -2306,51 +1562,19 @@ function runProjectTransaction(mode, operation) {
   return openProjectDatabase().then((database) => new Promise((resolve, reject) => {
     const transaction = database.transaction(PROJECT_STORE, mode);
     let result;
-    let settled = false;
-    const fail = (error) => {
-      if (settled) return;
-      settled = true;
-      reject(error || new Error("Could not access local project storage."));
-    };
-
-    try {
-      const request = operation(transaction.objectStore(PROJECT_STORE));
-      request.onsuccess = () => { result = request.result; };
-      request.onerror = () => fail(request.error);
-      transaction.oncomplete = () => {
-        if (settled) return;
-        settled = true;
-        resolve(result);
-      };
-      transaction.onerror = () => fail(transaction.error);
-      transaction.onabort = () => fail(transaction.error);
-    } catch (error) {
-      fail(error);
-    }
+    const request = operation(transaction.objectStore(PROJECT_STORE));
+    request.onsuccess = () => { result = request.result; };
+    request.onerror = () => reject(request.error);
+    transaction.oncomplete = () => resolve(result);
+    transaction.onerror = () => reject(transaction.error);
   }));
 }
 
-function getStoredProjects() {
-  return runProjectTransaction("readonly", (store) => store.getAll());
-}
-
-function getStoredProject(id) {
-  return runProjectTransaction("readonly", (store) => store.get(id));
-}
-
-function putStoredProject(project) {
-  return runProjectTransaction("readwrite", (store) => store.put(project));
-}
-
-function deleteStoredProject(id) {
-  return runProjectTransaction("readwrite", (store) => store.delete(id));
-}
-
-function createProjectId() {
-  return typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-}
+const getStoredProjects = () => runProjectTransaction("readonly", (s) => s.getAll());
+const getStoredProject = (id) => runProjectTransaction("readonly", (s) => s.get(id));
+const putStoredProject = (p) => runProjectTransaction("readwrite", (s) => s.put(p));
+const deleteStoredProject = (id) => runProjectTransaction("readwrite", (s) => s.delete(id));
+const createProjectId = () => (typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
 
 function setHomeStatus(element, message, isError = false) {
   if (!element) return;
@@ -2361,14 +1585,20 @@ function setHomeStatus(element, message, isError = false) {
 function createProjectCard(project, { onOpen, isCommunity = false }) {
   const card = document.createElement("article");
   card.className = "project-card";
-
   const openButton = document.createElement("button");
   openButton.type = "button";
   openButton.className = "project-card-open";
   openButton.addEventListener("click", onOpen);
 
+  if (isCommunity) {
+    const badge = document.createElement("span");
+    badge.className = "submission-badge";
+    badge.textContent = `${project.submission_type === "series" ? "Series" : "Movie"} · ${(project.file_type || "astroproj").toUpperCase()}`;
+    openButton.appendChild(badge);
+  }
+
   const title = document.createElement("strong");
-  title.textContent = project.title || project.name;
+  title.textContent = project.episode_title ? `${project.title} — ${project.episode_title}` : (project.title || project.name);
   const details = document.createElement("span");
   details.textContent = isCommunity
     ? `Watch · By ${project.author}${project.description ? ` · ${project.description}` : ""}`
@@ -2389,25 +1619,26 @@ function createProjectCard(project, { onOpen, isCommunity = false }) {
     deleteButton.addEventListener("click", () => removeStoredProject(project));
     actions.append(renameButton, deleteButton);
     card.appendChild(actions);
+  } else if (project.submission_type === "series" && currentAuthSession?.user?.id && project.creator_id === currentAuthSession.user.id) {
+    const actions = document.createElement("div");
+    actions.className = "project-card-actions";
+    const addEpBtn = document.createElement("button");
+    addEpBtn.type = "button";
+    addEpBtn.textContent = "+ Add episode";
+    addEpBtn.addEventListener("click", () => openAddEpisodeDialog(project));
+    actions.appendChild(addEpBtn);
+    card.appendChild(actions);
   }
-
   return card;
 }
 
 async function refreshLocalProjects() {
   try {
-    const projects = (await getStoredProjects())
-      .sort((left, right) => right.updatedAt - left.updatedAt);
-    projectGrid?.replaceChildren(...projects.map((project) => createProjectCard(project, {
-      onOpen: () => openStoredProject(project.id)
-    })));
+    const projects = (await getStoredProjects()).sort((a, b) => b.updatedAt - a.updatedAt);
+    projectGrid?.replaceChildren(...projects.map((p) => createProjectCard(p, { onOpen: () => openStoredProject(p.id) })));
     const projectCount = document.getElementById("projectCount");
-    if (projectCount) {
-      projectCount.textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}`;
-    }
-    setHomeStatus(libraryStatus, projects.length
-      ? ""
-      : "No projects yet. Create a new project or import an .astroproj file.");
+    if (projectCount) projectCount.textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}`;
+    setHomeStatus(libraryStatus, projects.length ? "" : "No projects yet. Create a new project or import an .astroproj file.");
   } catch (error) {
     setHomeStatus(libraryStatus, `Could not load projects: ${error.message}`, true);
   }
@@ -2417,27 +1648,15 @@ async function renameStoredProject(project) {
   const name = window.prompt("Rename project", project.name);
   if (name === null) return;
   const trimmedName = name.trim();
-  if (!trimmedName) {
-    setHomeStatus(libraryStatus, "Project names cannot be empty.", true);
-    return;
-  }
-
-  try {
-    await putStoredProject({ ...project, name: trimmedName, updatedAt: Date.now() });
-    await refreshLocalProjects();
-  } catch (error) {
-    setHomeStatus(libraryStatus, `Could not rename project: ${error.message}`, true);
-  }
+  if (!trimmedName) { setHomeStatus(libraryStatus, "Project names cannot be empty.", true); return; }
+  await putStoredProject({ ...project, name: trimmedName, updatedAt: Date.now() });
+  await refreshLocalProjects();
 }
 
 async function removeStoredProject(project) {
-  if (!window.confirm(`Delete "${project.name}" from this browser? This cannot be undone.`)) return;
-  try {
-    await deleteStoredProject(project.id);
-    await refreshLocalProjects();
-  } catch (error) {
-    setHomeStatus(libraryStatus, `Could not delete project: ${error.message}`, true);
-  }
+  if (!window.confirm(`Delete "${project.name}" from this browser?`)) return;
+  await deleteStoredProject(project.id);
+  await refreshLocalProjects();
 }
 
 function updateProjectTitle() {
@@ -2456,11 +1675,7 @@ function showProjectEditor() {
   if (renameBtn) renameBtn.hidden = activeProjectIsCommunity;
   drawCanvas.style.pointerEvents = activeProjectIsCommunity ? "none" : "";
   drawCanvas.style.cursor = activeProjectIsCommunity ? "default" : "none";
-  if (projectSaveStatus) {
-    projectSaveStatus.textContent = activeProjectIsCommunity
-      ? "Community project · View only"
-      : "Saved in this browser";
-  }
+  if (projectSaveStatus) projectSaveStatus.textContent = activeProjectIsCommunity ? "Community project · View only" : "Saved in this browser";
   updateProjectTitle();
 }
 
@@ -2488,149 +1703,71 @@ async function loadProjectIntoEditor(project, id, name, isCommunityCopy = false)
   const fpsInput = document.getElementById("fpsInput");
   if (fpsInput) fpsInput.value = project.fps;
   loadFrame(0, true);
-
-  if (project.audioFile) {
-    await loadAudioFile(project.audioFile);
-  } else {
-    clearAudioFile();
-  }
-
-  if (projectSaveStatus) {
-    projectSaveStatus.textContent = isCommunityCopy
-      ? "Community project · View only"
-      : "Saved in this browser";
-  }
+  if (project.audioFile) await loadAudioFile(project.audioFile);
+  else clearAudioFile();
   showProjectEditor();
 }
 
 async function openStoredProject(id) {
-  setHomeStatus(libraryStatus, "Opening project...");
-  try {
-    const record = await getStoredProject(id);
-    if (!record) throw new Error("This project no longer exists in local storage.");
-    const payload = typeof record.data === "string"
-      ? record.data
-      : (record.data instanceof Blob ? await record.data.text() : JSON.stringify(record.data));
-    const projectName = record.name || record.title || "Untitled project";
-    const file = new File([payload], `${projectName}.astroproj`, { type: "application/json" });
-    const project = await parseProjectFile(file);
-    await loadProjectIntoEditor(project, record.id, projectName);
-    setHomeStatus(libraryStatus, "");
-  } catch (error) {
-    setHomeStatus(libraryStatus, `Could not open project: ${error.message}`, true);
-  }
+  const record = await getStoredProject(id);
+  if (!record) return setHomeStatus(libraryStatus, "Project not found.", true);
+  const payload = typeof record.data === "string" ? record.data : JSON.stringify(record.data);
+  const file = new File([payload], `${record.name || "Untitled"}.astroproj`, { type: "application/json" });
+  await loadProjectIntoEditor(await parseProjectFile(file), record.id, record.name || "Untitled project");
 }
 
 async function persistActiveProject() {
   if (activeProjectIsCommunity || !activeProjectId) return;
-  if (projectPersistPromise) {
-    saveRequestedDuringPersist = true;
-    return projectPersistPromise;
-  }
-
-  if (projectSaveTimer !== null) {
-    clearTimeout(projectSaveTimer);
-    projectSaveTimer = null;
-  }
-
+  if (projectPersistPromise) { saveRequestedDuringPersist = true; return projectPersistPromise; }
   projectPersistPromise = (async () => {
     do {
       saveRequestedDuringPersist = false;
       isPersistingProject = true;
-      if (projectSaveStatus) projectSaveStatus.textContent = "Saving...";
-      const projectId = activeProjectId;
-      const projectName = activeProjectName;
       try {
         suppressProjectAutosave = true;
-        try {
-          commitSelection();
-          saveCurrentFrame();
-        } finally {
-          suppressProjectAutosave = false;
-        }
-
+        commitSelection();
+        saveCurrentFrame();
+        suppressProjectAutosave = false;
         const data = await (await createProjectFile()).text();
-        await putStoredProject({
-          id: projectId,
-          name: projectName,
-          data,
-          updatedAt: Date.now()
-        });
-        if (activeProjectId === projectId && projectSaveStatus) {
-          projectSaveStatus.textContent = "Saved in this browser";
-        }
-      } catch (error) {
-        if (activeProjectId === projectId && projectSaveStatus) {
-          projectSaveStatus.textContent = `Save failed: ${error.message}`;
-        }
-        throw error;
+        await putStoredProject({ id: activeProjectId, name: activeProjectName, data, updatedAt: Date.now() });
+        if (projectSaveStatus) projectSaveStatus.textContent = "Saved in this browser";
       } finally {
+        suppressProjectAutosave = false;
         isPersistingProject = false;
       }
     } while (saveRequestedDuringPersist && activeProjectId);
   })();
-
-  try {
-    await projectPersistPromise;
-  } finally {
-    projectPersistPromise = null;
-  }
+  try { await projectPersistPromise; } finally { projectPersistPromise = null; }
 }
 
 function scheduleProjectSave() {
   if (!activeProjectId || activeProjectIsCommunity || suppressProjectAutosave) return;
-  if (isPersistingProject) {
-    saveRequestedDuringPersist = true;
-    return;
-  }
+  if (isPersistingProject) { saveRequestedDuringPersist = true; return; }
   if (projectSaveTimer !== null) clearTimeout(projectSaveTimer);
-  projectSaveTimer = setTimeout(() => {
-    projectSaveTimer = null;
-    persistActiveProject().catch((error) => {
-      console.error("Could not save project.", error);
-    });
-  }, 800);
+  projectSaveTimer = setTimeout(() => { projectSaveTimer = null; persistActiveProject().catch(console.error); }, 800);
 }
 
 async function startNewProject(name = "Untitled project") {
-  try {
-    stopPlaybackForNavigation();
-    commitSelection();
-    activeProjectId = createProjectId();
-    activeProjectName = name;
-    activeProjectIsCommunity = false;
-    layers = [{ name: "Layer 1", visible: true }];
-    activeLayer = 0;
-    frames = [createFrameLayers()];
-    currentFrame = 0;
-    clearHistory();
-    const fpsInput = document.getElementById("fpsInput");
-    if (fpsInput) fpsInput.value = "12";
-    clearAudioFile();
-    loadFrame(0, true);
-    showProjectEditor();
-    try {
-      await persistActiveProject();
-      await refreshLocalProjects();
-    } catch (storageError) {
-      if (projectSaveStatus) {
-        projectSaveStatus.textContent = `Local save issue: ${storageError.message}`;
-      }
-    }
-  } catch (error) {
-    setHomeStatus(libraryStatus, `Could not create project: ${error.message}`, true);
-  }
+  stopPlaybackForNavigation();
+  commitSelection();
+  activeProjectId = createProjectId();
+  activeProjectName = name;
+  activeProjectIsCommunity = false;
+  layers = [{ name: "Layer 1", visible: true }];
+  activeLayer = 0;
+  frames = [createFrameLayers()];
+  currentFrame = 0;
+  clearHistory();
+  clearAudioFile();
+  loadFrame(0, true);
+  showProjectEditor();
+  await persistActiveProject();
+  await refreshLocalProjects();
 }
 
 async function returnToProjects() {
   stopPlaybackForNavigation();
-  try {
-    if (!activeProjectIsCommunity) {
-      await persistActiveProject();
-    }
-  } catch (error) {
-    console.error("Could not save project before leaving.", error);
-  }
+  if (!activeProjectIsCommunity) await persistActiveProject().catch(console.error);
   activeProjectId = null;
   activeProjectIsCommunity = false;
   editorView?.classList.remove("community-view");
@@ -2640,98 +1777,43 @@ async function returnToProjects() {
   await refreshLocalProjects();
 }
 
-async function importProjectToLibrary(file, name = file.name.replace(/\.astroproj$/i, "")) {
-  const project = await parseProjectFile(file);
-  const id = createProjectId();
-  await loadProjectIntoEditor(project, id, name || "Imported project");
-  try {
-    await persistActiveProject();
-    await refreshLocalProjects();
-  } catch (storageError) {
-    if (projectSaveStatus) {
-      projectSaveStatus.textContent = `Local save issue: ${storageError.message}`;
-    }
-  }
-}
-
 async function loadCommunityProjects() {
   try {
     const response = await fetch(new URL(COMMUNITY_INDEX_URL, document.baseURI));
-    if (!response.ok) throw new Error(`Gallery request failed (${response.status}).`);
-    const entries = await response.json();
-    if (!Array.isArray(entries)) throw new Error("The community project index is not a list.");
-
-    const projects = entries.map((entry) => {
-      if (!entry || typeof entry.file !== "string" ||
-          !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.astroproj$/.test(entry.file) ||
-          typeof entry.title !== "string" || typeof entry.author !== "string" ||
-          (entry.description !== undefined && typeof entry.description !== "string")) {
-        throw new Error("The community project index contains an invalid entry.");
-      }
-      return {
-        file: entry.file,
-        title: entry.title,
-        author: entry.author,
-        description: entry.description || ""
-      };
-    });
-
+    const entries = response.ok ? await response.json() : [];
+    const projects = (Array.isArray(entries) ? entries : []).map((e) => ({
+      file: e.file,
+      title: e.title,
+      author: e.author,
+      description: e.description || "",
+      submission_type: "movie",
+      file_type: "astroproj"
+    }));
     if (isCommunityDatabaseConfigured()) {
-      const databaseResponse = await communityDatabaseRequest(
-        "community_projects?select=id,title,author,description,project&is_published=eq.true&order=created_at.desc&limit=100"
+      const dbRes = await communityDatabaseRequest(
+        "community_projects?select=id,title,author,description,project,video_data,submission_type,file_type,series_id,episode_title,creator_id&is_published=eq.true&order=created_at.desc&limit=100"
       );
-      if (!databaseResponse.ok) {
-        throw new Error(`Community database request failed (${databaseResponse.status}).`);
+      if (dbRes.ok) {
+        const dbProjects = await dbRes.json();
+        if (Array.isArray(dbProjects)) projects.unshift(...dbProjects);
       }
-      const databaseProjects = await databaseResponse.json();
-      if (!Array.isArray(databaseProjects)) {
-        throw new Error("The community database returned an invalid project list.");
-      }
-      projects.unshift(...databaseProjects.map((project) => {
-        if (!project || typeof project.id !== "string" ||
-            typeof project.title !== "string" || typeof project.author !== "string" ||
-            typeof project.description !== "string" ||
-            !project.project || typeof project.project !== "object" || Array.isArray(project.project)) {
-          throw new Error("The community database contains an invalid project.");
-        }
-        return {
-          id: project.id,
-          title: project.title,
-          author: project.author,
-          description: project.description,
-          project: project.project
-        };
-      }));
     }
-
-    communityGrid?.replaceChildren(...projects.map((project) => createProjectCard(project, {
+    communityGrid?.replaceChildren(...projects.map((p) => createProjectCard(p, {
       isCommunity: true,
-      onOpen: () => openCommunityProject(project)
+      onOpen: () => openCommunitySubmission(p)
     })));
-    setHomeStatus(communityStatus, projects.length
-      ? ""
-      : isCommunityDatabaseConfigured()
-        ? "No community projects yet. Submit one from the website."
-        : "Community submissions are not configured yet. The site owner must connect a database first.");
+    setHomeStatus(communityStatus, projects.length ? "" : "No submissions yet. Click Add submission to post a movie or series.");
   } catch (error) {
-    setHomeStatus(communityStatus, `Could not load community projects: ${error.message}`, true);
+    setHomeStatus(communityStatus, `Could not load submissions: ${error.message}`, true);
   }
 }
 
 async function openCommunityProject(project) {
-  setHomeStatus(communityStatus, `Opening "${project.title}"...`);
   try {
-    let file;
-    if (project.project) {
-      file = new File([JSON.stringify(project.project)], `${project.id}.astroproj`, { type: "application/json" });
-    } else {
-      const url = new URL(`${COMMUNITY_PROJECTS_BASE_URL}${encodeURIComponent(project.file)}`, document.baseURI);
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`Project download failed (${response.status}).`);
-      file = new File([await response.blob()], project.file, { type: "application/json" });
-    }
-    const parsedProject = await parseProjectFile(file);
-    await loadProjectIntoEditor(parsedProject, createProjectId(), project.title, true);
+    const file = project.project
+      ? new File([JSON.stringify(project.project)], `${project.id}.astroproj`, { type: "application/json" })
+      : new File([await (await fetch(new URL(`${COMMUNITY_PROJECTS_BASE_URL}${encodeURIComponent(project.file)}`, document.baseURI))).blob()], project.file, { type: "application/json" });
+    await loadProjectIntoEditor(await parseProjectFile(file), createProjectId(), project.title, true);
   } catch (error) {
     setHomeStatus(communityStatus, `Could not open community project: ${error.message}`, true);
   }
@@ -2747,15 +1829,17 @@ const openSubmissionBtn = document.getElementById("openSubmissionDialogBtn");
 if (openSubmissionBtn) {
   openSubmissionBtn.disabled = !isCommunityDatabaseConfigured();
   openSubmissionBtn.addEventListener("click", () => {
+    activeSeriesForEpisode = null;
     communitySubmissionForm?.reset();
     setSubmissionStatus("");
+    const heading = document.getElementById("communitySubmissionTitle");
+    if (heading) heading.textContent = "Add submission";
+    syncSubmissionTypeUI();
     communitySubmissionDialog?.showModal();
   });
 }
 
-document.getElementById("cancelSubmissionBtn")?.addEventListener("click", () => {
-  communitySubmissionDialog?.close();
-});
+document.getElementById("cancelSubmissionBtn")?.addEventListener("click", () => communitySubmissionDialog?.close());
 
 communitySubmissionForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -2763,42 +1847,55 @@ communitySubmissionForm?.addEventListener("submit", async (event) => {
   const title = document.getElementById("submissionTitleInput")?.value.trim() || "";
   const author = document.getElementById("submissionAuthorInput")?.value.trim() || "";
   const description = document.getElementById("submissionDescriptionInput")?.value.trim() || "";
+  const episodeTitle = document.getElementById("episodeTitleInput")?.value.trim() || "";
+  const submissionType = activeSeriesForEpisode ? "series" : (submissionTypeInput?.value === "series" ? "series" : "movie");
 
-  if (!isCommunityDatabaseConfigured()) {
-    setSubmissionStatus("Website submissions are not configured yet.", true);
-    return;
-  }
-  if (!file || file.size > COMMUNITY_PROJECT_MAX_BYTES) {
-    setSubmissionStatus("Choose a project file smaller than 8 MB.", true);
-    return;
-  }
-  if (!title || title.length > 80 || !author || author.length > 60 || description.length > 280) {
-    setSubmissionStatus("Check the title, name, and description lengths.", true);
-    return;
-  }
+  if (!isCommunityDatabaseConfigured()) return setSubmissionStatus("Website submissions are not configured yet.", true);
+  if (submissionType === "series" && !currentAuthSession?.user) return setSubmissionStatus("You must sign in to create or add episodes to a series.", true);
+  if (!file || file.size > COMMUNITY_PROJECT_MAX_BYTES) return setSubmissionStatus("Choose an .astroproj or .mp4 file smaller than 8 MB.", true);
 
+  const fileType = (file.name.toLowerCase().endsWith(".mp4") || file.type === "video/mp4") ? "mp4" : "astroproj";
   if (submitProjectBtn) submitProjectBtn.disabled = true;
-  setSubmissionStatus("Validating and submitting your project...");
+  setSubmissionStatus("Validating and submitting...");
   try {
-    await parseProjectFile(file);
-    const project = JSON.parse(await file.text());
-    const response = await communityDatabaseRequest("community_projects", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
-      body: JSON.stringify({ title, author, description, project })
-    });
-    if (!response.ok) {
-      const errorDetails = (await response.text()).trim().slice(0, 500);
-      throw new Error(
-        `Submission failed (${response.status})${errorDetails ? `: ${errorDetails}` : "."}`
-      );
+    let projectPayload = null;
+    let videoDataUrl = null;
+    if (fileType === "astroproj") {
+      await parseProjectFile(file);
+      projectPayload = JSON.parse(await file.text());
+    } else {
+      videoDataUrl = await blobToDataUrl(file);
     }
+    const response = await fetch(`${communityDatabaseUrl}/rest/v1/community_projects`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: communityDatabaseAnonKey,
+        Authorization: `Bearer ${getActiveAuthToken()}`,
+        Prefer: "return=minimal"
+      },
+      body: JSON.stringify({
+        title,
+        author,
+        description,
+        project: projectPayload,
+        video_data: videoDataUrl,
+        submission_type: submissionType,
+        file_type: fileType,
+        series_id: activeSeriesForEpisode ? activeSeriesForEpisode.id : null,
+        episode_title: submissionType === "series" ? (episodeTitle || "Episode 1") : null,
+        creator_id: currentAuthSession?.user?.id || null
+      })
+    });
+    if (!response.ok) throw new Error(`Submission failed (${response.status})`);
+    activeSeriesForEpisode = null;
     communitySubmissionDialog?.close();
     setHomeStatus(communityStatus, "Submission received. It will appear in the gallery after review.");
   } catch (error) {
-    setSubmissionStatus(`Could not submit project: ${error.message}`, true);
+    setSubmissionStatus(`Could not submit: ${error.message}`, true);
   } finally {
     if (submitProjectBtn) submitProjectBtn.disabled = false;
+    syncSubmissionTypeUI();
   }
 });
 
@@ -2806,38 +1903,24 @@ document.getElementById("newProjectBtn")?.addEventListener("click", () => startN
 document.getElementById("backToProjectsBtn")?.addEventListener("click", returnToProjects);
 document.getElementById("renameActiveProjectBtn")?.addEventListener("click", async () => {
   const name = window.prompt("Rename project", activeProjectName);
-  if (name === null) return;
-  const trimmedName = name.trim();
-  if (!trimmedName) {
-    if (projectSaveStatus) projectSaveStatus.textContent = "Project names cannot be empty.";
-    return;
-  }
-  activeProjectName = trimmedName;
+  if (!name || !name.trim()) return;
+  activeProjectName = name.trim();
   updateProjectTitle();
-  try {
-    await persistActiveProject();
-    await refreshLocalProjects();
-  } catch (error) {
-    console.error("Could not rename project.", error);
-  }
+  await persistActiveProject();
+  await refreshLocalProjects();
 });
-
-document.getElementById("importProjectHomeBtn")?.addEventListener("click", () => {
-  document.getElementById("homeProjectInput")?.click();
-});
-
+document.getElementById("importProjectHomeBtn")?.addEventListener("click", () => document.getElementById("homeProjectInput")?.click());
 document.getElementById("homeProjectInput")?.addEventListener("change", async (event) => {
   const file = event.target.files?.[0];
   event.target.value = "";
   if (!file) return;
-  try {
-    await importProjectToLibrary(file);
-  } catch (error) {
-    setHomeStatus(libraryStatus, `Could not import project: ${error.message}`, true);
-  }
+  const project = await parseProjectFile(file);
+  await loadProjectIntoEditor(project, createProjectId(), file.name.replace(/\.astroproj$/i, "") || "Imported project");
+  await persistActiveProject();
+  await refreshLocalProjects();
 });
-
 document.getElementById("fpsInput")?.addEventListener("change", scheduleProjectSave);
 
+syncAuthUI();
 refreshLocalProjects();
 loadCommunityProjects();
