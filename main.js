@@ -203,7 +203,6 @@ function compositeActiveCanvasWithWork(frameIndex = currentFrame) {
   ctx.restore();
 }
 
-// --- Theme & Appearance ---
 function syncThemeIcon() {
   const icon = themeBtn?.querySelector("i");
   if (!icon) return;
@@ -294,7 +293,6 @@ textColorPicker?.addEventListener("input", () => {
 });
 setMode("mode1");
 
-// --- History (Undo / Redo) ---
 function cloneFrames(sourceFrames) {
   return sourceFrames.map((frameLayers) => ensureFrameHasAllLayers(frameLayers).map((imgData) => cloneImageData(imgData)));
 }
@@ -349,7 +347,6 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-// --- Drawing Logic ---
 function getCoords(e) {
   const rect = drawCanvas.getBoundingClientRect();
   return { x: (e.clientX - rect.left) * (drawCanvas.width / rect.width), y: (e.clientY - rect.top) * (drawCanvas.height / rect.height) };
@@ -438,7 +435,6 @@ function renderSmoothStroke() {
   compositeActiveCanvasWithWork(currentFrame);
 }
 
-// --- Selection Tool (Box & Lasso) ---
 function clearLassoOverlay() {
   if (lassoCtx && lassoCanvas) lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
 }
@@ -614,7 +610,6 @@ window.addEventListener("pointerup", () => {
   }
 });
 
-// --- Layers & Timeline ---
 function addLayer(customName) {
   if (playTimer || activeProjectIsCommunity) return;
   commitSelection(); saveCurrentFrame(); recordHistory();
@@ -740,7 +735,6 @@ function loadFrame(index, rebuildStrip = false) {
   if (rebuildStrip) renderTimeline(); else renderLayerBar();
 }
 
-// --- Tools, Playback & Cursor ---
 function updatePenStabilizerUI() {
   if (penStabilizerControl) penStabilizerControl.hidden = tool !== "pen";
   if (penStabilizerValue && penStabilizerInput) penStabilizerValue.textContent = `${Number(penStabilizerInput.value) || 0}%`;
@@ -829,598 +823,6 @@ drawCanvas.addEventListener("wheel", (e) => {
   brushSizeInput.value = Math.min(30, Math.max(1, Number(brushSizeInput.value) + (e.deltaY < 0 ? 1 : -1)));
   updateBrushCursor(e);
 }, { passive: false });
-// --- Export Animation ---
-const FFMPEG_VERSION = "0.12.10";
-const FFMPEG_UTIL_VERSION = "0.12.2";
-const FFMPEG_CORE_VERSION = "0.12.10";
-const FFMPEG_CDN = "https://cdn.jsdelivr.net/npm";
-
-const exportFormats = {
-  webm: { extension: "webm", mimeType: "video/webm", muxer: "webm" },
-  mp4: { extension: "mp4", mimeType: "video/mp4", muxer: "mp4" },
-  gif: { extension: "gif", mimeType: "image/gif", muxer: "gif" },
-  mov: { extension: "mov", mimeType: "video/quicktime", muxer: "mov" },
-  mkv: { extension: "mkv", mimeType: "video/x-matroska", muxer: "matroska" },
-  avi: { extension: "avi", mimeType: "video/x-msvideo", muxer: "avi" }
-};
-let ffmpegInstance = null;
-let ffmpegLoadPromise = null;
-let isExporting = false;
-
-async function getFFmpeg() {
-  if (ffmpegInstance) return ffmpegInstance;
-  if (!ffmpegLoadPromise) {
-    ffmpegLoadPromise = (async () => {
-      const [{ FFmpeg }, { toBlobURL }] = await Promise.all([
-        import(`${FFMPEG_CDN}/@ffmpeg/ffmpeg@${FFMPEG_VERSION}/dist/esm/index.js`),
-        import(`${FFMPEG_CDN}/@ffmpeg/util@${FFMPEG_UTIL_VERSION}/dist/esm/index.js`)
-      ]);
-      const ffmpeg = new FFmpeg();
-      const ffmpegBaseURL = `${FFMPEG_CDN}/@ffmpeg/ffmpeg@${FFMPEG_VERSION}/dist/esm`;
-      const coreURL = `${FFMPEG_CDN}/@ffmpeg/core@${FFMPEG_CORE_VERSION}/dist/umd`;
-      const classWorkerURL = URL.createObjectURL(new Blob([`import "${ffmpegBaseURL}/worker.js";`], { type: "text/javascript" }));
-      try {
-        await ffmpeg.load({
-          classWorkerURL,
-          coreURL: await toBlobURL(`${coreURL}/ffmpeg-core.js`, "text/javascript"),
-          wasmURL: await toBlobURL(`${coreURL}/ffmpeg-core.wasm`, "application/wasm")
-        });
-      } catch (error) { ffmpeg.terminate(); throw error; } finally { URL.revokeObjectURL(classWorkerURL); }
-      ffmpeg.on("progress", ({ progress }) => {
-        if (isExporting && Number.isFinite(progress) && exportStatus) {
-          exportStatus.textContent = `Encoding... ${Math.round(Math.min(1, progress) * 100)}%`;
-        }
-      });
-      return ffmpeg;
-    })();
-  }
-  try { ffmpegInstance = await ffmpegLoadPromise; return ffmpegInstance; } catch (error) { ffmpegLoadPromise = null; throw error; }
-}
-function canvasToPngBytes(canvas) {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(async (blob) => {
-      if (!blob) return reject(new Error("Could not encode an animation frame."));
-      try { resolve(new Uint8Array(await blob.arrayBuffer())); } catch (error) { reject(error); }
-    }, "image/png");
-  });
-}
-function getExportDimensions(resolution) {
-  const maxWidth = resolution === "source" ? drawCanvas.width : Number(resolution);
-  const scale = Math.min(1, maxWidth / drawCanvas.width);
-  return { width: Math.max(2, Math.floor(drawCanvas.width * scale / 2) * 2), height: Math.max(2, Math.floor(drawCanvas.height * scale / 2) * 2) };
-}
-function renderExportFrame(targetCtx, frameLayers, width, height) {
-  targetCtx.fillStyle = "#ffffff"; targetCtx.fillRect(0, 0, width, height);
-  compositeFrame(helperCtx, frameLayers); targetCtx.drawImage(helperCanvas, 0, 0, width, height);
-}
-async function encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps) {
-  const jobId = Date.now().toString(36); const filesToClean = [];
-  const exportCanvas = document.createElement("canvas");
-  exportCanvas.width = dimensions.width; exportCanvas.height = dimensions.height;
-  const exportCtx = exportCanvas.getContext("2d");
-  const framePattern = `frame-${jobId}-%06d.png`;
-  const outputPath = `animation-${jobId}.${format.extension}`;
-  try {
-    for (let i = 0; i < frames.length; i++) {
-      if (exportStatus) exportStatus.textContent = `Preparing frames ${i + 1}/${frames.length}...`;
-      renderExportFrame(exportCtx, frames[i], exportCanvas.width, exportCanvas.height);
-      const framePath = `frame-${jobId}-${String(i).padStart(6, "0")}.png`;
-      await ffmpeg.writeFile(framePath, await canvasToPngBytes(exportCanvas));
-      filesToClean.push(framePath);
-    }
-    const args = ["-framerate", String(fps), "-start_number", "0", "-i", framePattern, "-frames:v", String(frames.length)];
-    if (format.extension === "gif") {
-      args.push("-filter_complex", "[0:v]split[s0][s1];[s0]palettegen[p];[s1]paletteuse", "-loop", "0", "-f", format.muxer, outputPath);
-    } else {
-      const codecArgs = format.extension === "webm"
-        ? ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "0", "-crf", "32"]
-        : format.extension === "avi" ? ["-c:v", "mpeg4", "-q:v", "5"] : ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "23"];
-      args.push("-pix_fmt", "yuv420p", ...codecArgs, "-f", format.muxer, outputPath);
-    }
-    filesToClean.push(outputPath);
-    if (exportStatus) exportStatus.textContent = "Encoding animation...";
-    const exitCode = await ffmpeg.exec(args);
-    if (exitCode !== 0) throw new Error(`Encoder exited with code ${exitCode}.`);
-    const output = await ffmpeg.readFile(outputPath);
-    return { blob: new Blob([output], { type: format.mimeType }), extension: format.extension, mimeType: format.mimeType };
-  } finally {
-    for (const path of filesToClean) { try { await ffmpeg.deleteFile(path); } catch (_) {} }
-  }
-}
-exportBtn?.addEventListener("click", () => {
-  if (playTimer || isExporting || !exportDialog) return;
-  commitSelection(); saveCurrentFrame();
-  if (exportStatus) { exportStatus.textContent = ""; delete exportStatus.dataset.error; }
-  exportDialog.showModal();
-});
-cancelExportBtn?.addEventListener("click", () => { if (!isExporting && exportDialog) exportDialog.close(); });
-confirmExportBtn?.addEventListener("click", async () => {
-  if (isExporting || frames.length === 0 || !exportFormatInput || !exportResolutionInput) return;
-  const format = exportFormats[exportFormatInput.value];
-  if (!format) return;
-  isExporting = true; confirmExportBtn.disabled = true;
-  try {
-    const dimensions = getExportDimensions(exportResolutionInput.value);
-    const fps = Math.min(60, Math.max(1, Number(document.getElementById("fpsInput")?.value) || 12));
-    const ffmpeg = await getFFmpeg();
-    const exported = await encodeAnimationWithFFmpeg(ffmpeg, format, dimensions, fps);
-    const url = URL.createObjectURL(exported.blob);
-    const link = document.createElement("a"); link.href = url; link.download = `animation.${exported.extension}`; link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    if (exportStatus) exportStatus.textContent = `Saved ${exported.extension.toUpperCase()}.`;
-  } catch (error) {
-    if (exportStatus) { exportStatus.textContent = `Export failed: ${error.message}`; exportStatus.dataset.error = "true"; }
-  } finally { isExporting = false; confirmExportBtn.disabled = false; }
-});
-
-// --- Project Import / Export & Audio ---
-function blobToDataUrl(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error || new Error("Unable to read file."));
-    reader.readAsDataURL(blob);
-  });
-}
-function imageDataToDataUrl(imageData) { helperCtx.putImageData(imageData, 0, 0); return helperCanvas.toDataURL("image/png"); }
-function frameLayersToDataUrl(frameLayers) { compositeFrame(helperCtx, frameLayers); return helperCanvas.toDataURL("image/png"); }
-async function createProjectFile() {
-  const projectFrames = frames.map((fl) => frameLayersToDataUrl(fl));
-  const serializedLayers = frames.map((fl) => ensureFrameHasAllLayers(fl).map((img) => imageDataToDataUrl(img)));
-  const audio = bgAudio.src ? { name: bgAudioFileName, data: await blobToDataUrl(await fetch(bgAudio.src).then((r) => r.blob())) } : null;
-  return new Blob([JSON.stringify({
-    format: "astroproj", version: 1, width: drawCanvas.width, height: drawCanvas.height,
-    fps: Number(document.getElementById("fpsInput")?.value) || 12,
-    layers: cloneLayers(layers), layerFrames: serializedLayers, frames: projectFrames, audio
-  })], { type: "application/json" });
-}
-exportProjectBtn?.addEventListener("click", async () => {
-  if (playTimer) return; commitSelection(); saveCurrentFrame();
-  try {
-    const projectFile = await createProjectFile();
-    const url = URL.createObjectURL(projectFile);
-    const link = document.createElement("a"); link.href = url; link.download = "animation.astroproj"; link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  } catch (error) { alert(`Could not export project: ${error.message}`); }
-});
-function decodeProjectAudio(audio) {
-  if (!audio || typeof audio.data !== "string") return null;
-  const match = /^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(audio.data);
-  if (!match) return null;
-  try {
-    const binary = atob(match[2].replace(/\s+/g, ""));
-    return new File([Uint8Array.from(binary, (c) => c.charCodeAt(0))], audio.name || "audio", { type: match[1] || "audio/mpeg" });
-  } catch { return null; }
-}
-async function decodeProjectFrame(dataUrl) {
-  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) return blankImageData();
-  try {
-    const image = new Image(); image.src = dataUrl; await image.decode();
-    const fc = document.createElement("canvas"); fc.width = drawCanvas.width; fc.height = drawCanvas.height;
-    const fCtx = fc.getContext("2d", { willReadFrequently: true });
-    fCtx.drawImage(image, 0, 0, drawCanvas.width, drawCanvas.height);
-    return fCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
-  } catch { return blankImageData(); }
-}
-async function parseProjectFile(file) {
-  const rawText = typeof file === "string" ? file : await file.text();
-  const project = JSON.parse(rawText);
-  if (!project || typeof project !== "object") throw new Error("This project file could not be read.");
-  if (project.format && project.format !== "astroproj") throw new Error("This is not a supported .astroproj file.");
-  const fps = Math.min(60, Math.max(1, Number(project.fps) || 12));
-  const rawFrames = Array.isArray(project.frames) && project.frames.length > 0 ? project.frames : [blankImageData()];
-  const parsedLayers = cloneLayers(project.layers);
-  let loadedFrames;
-  if (Array.isArray(project.layerFrames) && project.layerFrames.length === rawFrames.length) {
-    loadedFrames = await Promise.all(project.layerFrames.map(async (layerUrls) => {
-      const imgs = await Promise.all((Array.isArray(layerUrls) ? layerUrls : []).map(decodeProjectFrame));
-      while (imgs.length < parsedLayers.length) imgs.push(blankImageData());
-      return imgs.slice(0, parsedLayers.length);
-    }));
-  } else {
-    const flatFrames = await Promise.all(rawFrames.map(decodeProjectFrame));
-    loadedFrames = flatFrames.map((imgData) => { const fl = parsedLayers.map(() => blankImageData()); fl[0] = imgData; return fl; });
-  }
-  return { fps, layers: parsedLayers, frames: loadedFrames, audioFile: decodeProjectAudio(project.audio) };
-}
-importProjectBtn?.addEventListener("click", () => { if (!playTimer && !activeProjectIsCommunity) projectInput?.click(); });
-projectInput?.addEventListener("change", async () => {
-  const file = projectInput.files[0]; projectInput.value = ""; if (!file) return;
-  try {
-    const project = await parseProjectFile(file);
-    commitSelection(); saveCurrentFrame(); layers = cloneLayers(project.layers); activeLayer = 0;
-    frames = project.frames; currentFrame = 0; clearHistory();
-    const fpsInput = document.getElementById("fpsInput"); if (fpsInput) fpsInput.value = project.fps;
-    loadFrame(0, true);
-    if (project.audioFile) await loadAudioFile(project.audioFile); else clearAudioFile();
-    scheduleProjectSave();
-  } catch (error) { alert(`Could not import project: ${error.message}`); }
-});
-audioUploadBtn?.addEventListener("click", () => audioInput?.click());
-bgAudio.addEventListener("ended", () => {
-  if (!playTimer) return; clearInterval(playTimer); playTimer = null;
-  const playBtnEl = document.getElementById("playBtn"); if (playBtnEl) playBtnEl.textContent = "Play";
-  drawWaveform(1); updateHistoryButtons();
-});
-async function loadAudioFile(file) {
-  bgAudio.pause(); if (bgAudioUrl) URL.revokeObjectURL(bgAudioUrl);
-  bgAudioUrl = URL.createObjectURL(file); bgAudio.currentTime = 0; bgAudio.src = bgAudioUrl; bgAudioFileName = file.name;
-  if (audioFileName) audioFileName.textContent = file.name; decodedAudioBuffer = null; wavePeaks = []; drawWaveform(0);
-  try {
-    const arrayBuffer = await file.arrayBuffer();
-    const tempCtx = new (window.AudioContext || window.webkitAudioContext)();
-    let audioBuffer; try { audioBuffer = await tempCtx.decodeAudioData(arrayBuffer); } finally { await tempCtx.close(); }
-    decodedAudioBuffer = audioBuffer; extractPeaks(audioBuffer); drawWaveform(0);
-  } catch { if (audioFileName) audioFileName.textContent = `${file.name} (could not decode)`; }
-  scheduleProjectSave();
-}
-function clearAudioFile() {
-  bgAudio.pause(); if (bgAudioUrl) URL.revokeObjectURL(bgAudioUrl); bgAudioUrl = null;
-  bgAudio.removeAttribute("src"); bgAudio.load(); bgAudioFileName = null; decodedAudioBuffer = null; wavePeaks = [];
-  if (audioFileName) audioFileName.textContent = "No audio"; drawWaveform(0); scheduleProjectSave();
-}
-audioInput?.addEventListener("change", async (e) => { const file = e.target.files[0]; if (file) await loadAudioFile(file); });
-function extractPeaks(audioBuffer) {
-  waveCanvas.width = Math.max(160, waveCanvas.clientWidth || 720);
-  const channelData = audioBuffer.getChannelData(0);
-  const totalBars = Math.floor(waveCanvas.width / 3);
-  const samplesPerBar = Math.floor(channelData.length / totalBars);
-  wavePeaks = [];
-  for (let i = 0; i < totalBars; i++) {
-    let max = 0; const start = i * samplesPerBar;
-    for (let j = 0; j < samplesPerBar; j++) { const v = Math.abs(channelData[start + j] || 0); if (v > max) max = v; }
-    wavePeaks.push(max);
-  }
-}
-function drawWaveform(progress = 0) {
-  const width = waveCanvas.width, height = waveCanvas.height;
-  waveCtx.clearRect(0, 0, width, height); if (wavePeaks.length === 0) return;
-  const textColor = getComputedStyle(document.documentElement).getPropertyValue("--text-color").trim() || "#3b82f6";
-  const centerY = height / 2;
-  wavePeaks.forEach((peak, i) => {
-    const barHeight = Math.max(2, peak * (height - 8));
-    waveCtx.globalAlpha = (i / wavePeaks.length) <= progress ? 1.0 : 0.35;
-    waveCtx.fillStyle = textColor; waveCtx.fillRect(i * 3, centerY - barHeight / 2, 2, barHeight);
-  });
-  waveCtx.globalAlpha = 1.0; waveCtx.fillStyle = "#ef4444"; waveCtx.fillRect(progress * width, 0, 2, height);
-}
-(function updateWaveformPlayhead() {
-  if (bgAudio.duration && !bgAudio.paused) drawWaveform(bgAudio.currentTime / bgAudio.duration);
-  requestAnimationFrame(updateWaveformPlayhead);
-})();
-waveCanvas.addEventListener("click", (e) => {
-  if (!bgAudio.duration) return; const rect = waveCanvas.getBoundingClientRect();
-  bgAudio.currentTime = ((e.clientX - rect.left) / rect.width) * bgAudio.duration;
-  drawWaveform(bgAudio.currentTime / bgAudio.duration);
-});
-
-// --- Sidebar Tabs, Auth, Local Library & Submissions ---
-const AUTH_STORAGE_KEY = "astroping-auth-session";
-let currentAuthSession = (() => { try { return JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || "null"); } catch { return null; } })();
-let activeSeriesForEpisode = null;
-
-const tabMyProjectsBtn = document.getElementById("tabMyProjectsBtn");
-const tabSubmissionsBtn = document.getElementById("tabSubmissionsBtn");
-const panelMyProjects = document.getElementById("panelMyProjects");
-const panelSubmissions = document.getElementById("panelSubmissions");
-const authDialog = document.getElementById("authDialog");
-const authForm = document.getElementById("authForm");
-const authStatusText = document.getElementById("authStatusText");
-const openAuthDialogBtn = document.getElementById("openAuthDialogBtn");
-const signOutBtn = document.getElementById("signOutBtn");
-const authErrorStatus = document.getElementById("authErrorStatus");
-const submissionTypeInput = document.getElementById("submissionTypeInput");
-const submissionTypeRow = document.getElementById("submissionTypeRow");
-const episodeTitleRow = document.getElementById("episodeTitleRow");
-const seriesAuthWarning = document.getElementById("seriesAuthWarning");
-const submissionTitleInput = document.getElementById("submissionTitleInput");
-const videoPlayerDialog = document.getElementById("videoPlayerDialog");
-const communityVideoPlayer = document.getElementById("communityVideoPlayer");
-
-function switchHomeTab(tab) {
-  const showProjects = tab === "projects";
-  tabMyProjectsBtn?.classList.toggle("active", showProjects);
-  tabMyProjectsBtn?.setAttribute("aria-selected", String(showProjects));
-  tabSubmissionsBtn?.classList.toggle("active", !showProjects);
-  tabSubmissionsBtn?.setAttribute("aria-selected", String(!showProjects));
-  if (panelMyProjects) panelMyProjects.hidden = !showProjects;
-  if (panelSubmissions) panelSubmissions.hidden = showProjects;
-}
-tabMyProjectsBtn?.addEventListener("click", () => switchHomeTab("projects"));
-tabSubmissionsBtn?.addEventListener("click", () => switchHomeTab("submissions"));
-
-function getActiveAuthToken() { return currentAuthSession?.access_token || communityDatabaseAnonKey; }
-function syncSubmissionTypeUI() {
-  const isEpisodeMode = Boolean(activeSeriesForEpisode);
-  const type = isEpisodeMode ? "series" : (submissionTypeInput?.value || "movie");
-  const isSignedIn = Boolean(currentAuthSession?.user);
-  if (submissionTypeRow) submissionTypeRow.hidden = isEpisodeMode;
-  if (episodeTitleRow) episodeTitleRow.hidden = type !== "series";
-  if (seriesAuthWarning) seriesAuthWarning.hidden = type !== "series" || isSignedIn;
-  if (submitProjectBtn) submitProjectBtn.disabled = type === "series" && !isSignedIn;
-  if (submissionTitleInput) {
-    if (isEpisodeMode) { submissionTitleInput.value = activeSeriesForEpisode.title; submissionTitleInput.readOnly = true; }
-    else submissionTitleInput.readOnly = false;
-  }
-}
-function syncAuthUI() {
-  const user = currentAuthSession?.user;
-  if (authStatusText) authStatusText.textContent = user ? `Signed in: ${user.email}` : "Not signed in";
-  if (openAuthDialogBtn) openAuthDialogBtn.hidden = Boolean(user);
-  if (signOutBtn) signOutBtn.hidden = !user;
-  syncSubmissionTypeUI();
-}
-async function authRequest(endpoint, email, password) {
-  if (!isCommunityDatabaseConfigured()) throw new Error("Community database is not configured.");
-  const res = await fetch(`${communityDatabaseUrl}/auth/v1/${endpoint}`, {
-    method: "POST", headers: { "Content-Type": "application/json", apikey: communityDatabaseAnonKey },
-    body: JSON.stringify({ email, password })
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error_description || data.msg || "Authentication failed.");
-  return data;
-}
-openAuthDialogBtn?.addEventListener("click", () => {
-  if (authErrorStatus) { authErrorStatus.textContent = ""; delete authErrorStatus.dataset.error; }
-  authDialog?.showModal();
-});
-document.getElementById("cancelAuthBtn")?.addEventListener("click", () => authDialog?.close());
-signOutBtn?.addEventListener("click", () => {
-  currentAuthSession = null; localStorage.removeItem(AUTH_STORAGE_KEY); syncAuthUI(); loadCommunityProjects();
-});
-authForm?.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const email = document.getElementById("authEmailInput")?.value.trim() || "";
-  const password = document.getElementById("authPasswordInput")?.value || "";
-  try {
-    const data = await authRequest("token?grant_type=password", email, password);
-    currentAuthSession = data; localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(data));
-    authDialog?.close(); syncAuthUI(); loadCommunityProjects();
-  } catch (err) {
-    if (authErrorStatus) { authErrorStatus.textContent = err.message; authErrorStatus.dataset.error = "true"; }
-  }
-});
-document.getElementById("signUpBtn")?.addEventListener("click", async () => {
-  const email = document.getElementById("authEmailInput")?.value.trim() || "";
-  const password = document.getElementById("authPasswordInput")?.value || "";
-  if (!email || !password || password.length < 6) {
-    if (authErrorStatus) { authErrorStatus.textContent = "Enter an email and a password of at least 6 characters."; authErrorStatus.dataset.error = "true"; }
-    return;
-  }
-  try {
-    const data = await authRequest("signup", email, password);
-    if (data.access_token) {
-      currentAuthSession = data; localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(data));
-      authDialog?.close(); syncAuthUI(); loadCommunityProjects();
-    } else if (authErrorStatus) {
-      authErrorStatus.textContent = "Account created! Confirm your email if required, then sign in.";
-      authErrorStatus.dataset.error = "false";
-    }
-  } catch (err) {
-    if (authErrorStatus) { authErrorStatus.textContent = err.message; authErrorStatus.dataset.error = "true"; }
-  }
-});
-submissionTypeInput?.addEventListener("change", syncSubmissionTypeUI);
-document.getElementById("inlineSignInBtn")?.addEventListener("click", () => { communitySubmissionDialog?.close(); authDialog?.showModal(); });
-
-function openAddEpisodeDialog(series) {
-  if (!currentAuthSession?.user) { authDialog?.showModal(); return; }
-  activeSeriesForEpisode = series; communitySubmissionForm?.reset(); setSubmissionStatus("");
-  const heading = document.getElementById("communitySubmissionTitle");
-  if (heading) heading.textContent = `Add episode to "${series.title}"`;
-  syncSubmissionTypeUI(); communitySubmissionDialog?.showModal();
-}
-document.getElementById("closeVideoPlayerBtn")?.addEventListener("click", () => { communityVideoPlayer?.pause(); videoPlayerDialog?.close(); });
-function openCommunitySubmission(project) {
-  if (project.file_type === "mp4" && project.video_data) {
-    const titleEl = document.getElementById("videoPlayerTitle");
-    if (titleEl) titleEl.textContent = project.episode_title ? `${project.title} — ${project.episode_title}` : project.title;
-    if (communityVideoPlayer) communityVideoPlayer.src = project.video_data;
-    videoPlayerDialog?.showModal(); return;
-  }
-  openCommunityProject(project);
-}
-
-function isCommunityDatabaseConfigured() {
-  if (!communityDatabaseUrl || !communityDatabaseAnonKey) return false;
-  try { return new URL(communityDatabaseUrl).protocol === "https:"; } catch { return false; }
-}
-function communityDatabaseRequest(path, options = {}) {
-  const headers = {
-    apikey: communityDatabaseAnonKey,
-    ...(communityDatabaseAnonKey.startsWith("eyJ") ? { Authorization: `Bearer ${communityDatabaseAnonKey}` } : {}),
-    ...(options.headers || {})
-  };
-  return fetch(`${communityDatabaseUrl}/rest/v1/${path}`, { ...options, headers });
-}
-function openProjectDatabase() {
-  if (!("indexedDB" in window)) return Promise.reject(new Error("This browser does not support local project storage."));
-  if (projectDatabasePromise) return projectDatabasePromise;
-  projectDatabasePromise = new Promise((resolve, reject) => {
-    const request = indexedDB.open(PROJECT_DATABASE, 1);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(PROJECT_STORE)) request.result.createObjectStore(PROJECT_STORE, { keyPath: "id" });
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error("Could not open project storage."));
-  }).catch((error) => { projectDatabasePromise = null; throw error; });
-  return projectDatabasePromise;
-}
-function runProjectTransaction(mode, operation) {
-  return openProjectDatabase().then((database) => new Promise((resolve, reject) => {
-    const transaction = database.transaction(PROJECT_STORE, mode);
-    let result; const request = operation(transaction.objectStore(PROJECT_STORE));
-    request.onsuccess = () => { result = request.result; };
-    request.onerror = () => reject(request.error);
-    transaction.oncomplete = () => resolve(result);
-    transaction.onerror = () => reject(transaction.error);
-  }));
-}
-const getStoredProjects = () => runProjectTransaction("readonly", (s) => s.getAll());
-const getStoredProject = (id) => runProjectTransaction("readonly", (s) => s.get(id));
-const putStoredProject = (p) => runProjectTransaction("readwrite", (s) => s.put(p));
-const deleteStoredProject = (id) => runProjectTransaction("readwrite", (s) => s.delete(id));
-const createProjectId = () => (typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
-function setHomeStatus(element, message, isError = false) {
-  if (!element) return; element.textContent = message; element.dataset.error = String(isError);
-}
-
-function createProjectCard(project, { onOpen, isCommunity = false }) {
-  const card = document.createElement("article"); card.className = "project-card";
-  const openButton = document.createElement("button"); openButton.type = "button"; openButton.className = "project-card-open";
-  openButton.addEventListener("click", onOpen);
-  if (isCommunity) {
-    const badge = document.createElement("span"); badge.className = "submission-badge";
-    badge.textContent = `${project.submission_type === "series" ? "Series" : "Movie"} · ${(project.file_type || "astroproj").toUpperCase()}`;
-    openButton.appendChild(badge);
-  }
-  const title = document.createElement("strong");
-  title.textContent = project.episode_title ? `${project.title} — ${project.episode_title}` : (project.title || project.name);
-  const details = document.createElement("span");
-  details.textContent = isCommunity
-    ? `Watch · By ${project.author}${project.description ? ` · ${project.description}` : ""}`
-    : `Updated ${new Date(project.updatedAt).toLocaleDateString()}`;
-  openButton.append(title, details); card.appendChild(openButton);
-  if (!isCommunity) {
-    const actions = document.createElement("div"); actions.className = "project-card-actions";
-    const renameButton = document.createElement("button"); renameButton.type = "button"; renameButton.textContent = "Rename";
-    renameButton.addEventListener("click", () => renameStoredProject(project));
-    const deleteButton = document.createElement("button"); deleteButton.type = "button"; deleteButton.textContent = "Delete";
-    deleteButton.addEventListener("click", () => removeStoredProject(project));
-    actions.append(renameButton, deleteButton); card.appendChild(actions);
-  } else if (project.submission_type === "series" && currentAuthSession?.user?.id && project.creator_id === currentAuthSession.user.id) {
-    const actions = document.createElement("div"); actions.className = "project-card-actions";
-    const addEpBtn = document.createElement("button"); addEpBtn.type = "button"; addEpBtn.textContent = "+ Add episode";
-    addEpBtn.addEventListener("click", () => openAddEpisodeDialog(project));
-    actions.appendChild(addEpBtn); card.appendChild(actions);
-  }
-  return card;
-}
-async function refreshLocalProjects() {
-  try {
-    const projects = (await getStoredProjects()).sort((a, b) => b.updatedAt - a.updatedAt);
-    projectGrid?.replaceChildren(...projects.map((p) => createProjectCard(p, { onOpen: () => openStoredProject(p.id) })));
-    const projectCount = document.getElementById("projectCount");
-    if (projectCount) projectCount.textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}`;
-    setHomeStatus(libraryStatus, projects.length ? "" : "No projects yet. Create a new project or import an .astroproj file.");
-  } catch (error) { setHomeStatus(libraryStatus, `Could not load projects: ${error.message}`, true); }
-}
-async function renameStoredProject(project) {
-  const name = window.prompt("Rename project", project.name); if (name === null) return;
-  const trimmedName = name.trim(); if (!trimmedName) return setHomeStatus(libraryStatus, "Project names cannot be empty.", true);
-  await putStoredProject({ ...project, name: trimmedName, updatedAt: Date.now() }); await refreshLocalProjects();
-}
-async function removeStoredProject(project) {
-  if (!window.confirm(`Delete "${project.name}" from this browser?`)) return;
-  await deleteStoredProject(project.id); await refreshLocalProjects();
-}
-function updateProjectTitle() {
-  const activeTitle = document.getElementById("activeProjectTitle");
-  if (activeTitle) activeTitle.textContent = activeProjectName;
-  document.title = `${activeProjectName} - Astroping's Animation Thing`;
-}
-function showProjectEditor() {
-  if (homeView) homeView.hidden = true;
-  if (editorView) { editorView.hidden = false; editorView.classList.toggle("community-view", activeProjectIsCommunity); }
-  const renameBtn = document.getElementById("renameActiveProjectBtn");
-  if (renameBtn) renameBtn.hidden = activeProjectIsCommunity;
-  drawCanvas.style.pointerEvents = activeProjectIsCommunity ? "none" : "";
-  drawCanvas.style.cursor = activeProjectIsCommunity ? "default" : "none";
-  if (projectSaveStatus) projectSaveStatus.textContent = activeProjectIsCommunity ? "Community project · View only" : "Saved in this browser";
-  updateProjectTitle();
-}
-function stopPlaybackForNavigation() {
-  if (!playTimer) return; clearInterval(playTimer); playTimer = null; bgAudio.pause();
-  const playBtnEl = document.getElementById("playBtn"); if (playBtnEl) playBtnEl.textContent = "Play";
-  updateHistoryButtons();
-}
-async function loadProjectIntoEditor(project, id, name, isCommunityCopy = false) {
-  stopPlaybackForNavigation(); commitSelection();
-  activeProjectId = id; activeProjectName = name; activeProjectIsCommunity = isCommunityCopy;
-  layers = cloneLayers(project.layers); activeLayer = 0; frames = project.frames; currentFrame = 0; clearHistory();
-  const fpsInput = document.getElementById("fpsInput"); if (fpsInput) fpsInput.value = project.fps;
-  loadFrame(0, true);
-  if (project.audioFile) await loadAudioFile(project.audioFile); else clearAudioFile();
-  showProjectEditor();
-}
-async function openStoredProject(id) {
-  const record = await getStoredProject(id);
-  if (!record) return setHomeStatus(libraryStatus, "Project not found.", true);
-  const payload = typeof record.data === "string" ? record.data : JSON.stringify(record.data);
-  const file = new File([payload], `${record.name || "Untitled"}.astroproj`, { type: "application/json" });
-  await loadProjectIntoEditor(await parseProjectFile(file), record.id, record.name || "Untitled project");
-}
-async function persistActiveProject() {
-  if (activeProjectIsCommunity || !activeProjectId) return;
-  if (projectPersistPromise) { saveRequestedDuringPersist = true; return projectPersistPromise; }
-  projectPersistPromise = (async () => {
-    do {
-      saveRequestedDuringPersist = false; isPersistingProject = true;
-      try {
-        suppressProjectAutosave = true; commitSelection(); saveCurrentFrame(); suppressProjectAutosave = false;
-        const data = await (await createProjectFile()).text();
-        await putStoredProject({ id: activeProjectId, name: activeProjectName, data, updatedAt: Date.now() });
-        if (projectSaveStatus) projectSaveStatus.textContent = "Saved in this browser";
-      } finally { suppressProjectAutosave = false; isPersistingProject = false; }
-    } while (saveRequestedDuringPersist && activeProjectId);
-  })();
-  try { await projectPersistPromise; } finally { projectPersistPromise = null; }
-}
-function scheduleProjectSave() {
-  if (!activeProjectId || activeProjectIsCommunity || suppressProjectAutosave) return;
-  if (isPersistingProject) { saveRequestedDuringPersist = true; return; }
-  if (projectSaveTimer !== null) clearTimeout(projectSaveTimer);
-  projectSaveTimer = setTimeout(() => { projectSaveTimer = null; persistActiveProject().catch(console.error); }, 800);
-}
-async function startNewProject(name = "Untitled project") {
-  stopPlaybackForNavigation(); commitSelection();
-  activeProjectId = createProjectId(); activeProjectName = name; activeProjectIsCommunity = false;
-  layers = [{ name: "Layer 1", visible: true }]; activeLayer = 0; frames = [createFrameLayers()]; currentFrame = 0;
-  clearHistory(); clearAudioFile(); loadFrame(0, true); showProjectEditor();
-  await persistActiveProject(); await refreshLocalProjects();
-}
-async function returnToProjects() {
-  stopPlaybackForNavigation();
-  if (!activeProjectIsCommunity) await persistActiveProject().catch(console.error);
-  activeProjectId = null; activeProjectIsCommunity = false;
-  editorView?.classList.remove("community-view");
-  if (homeView) homeView.hidden = false; if (editorView) editorView.hidden = true;
-  document.title = "Astroping's Animation Thing"; await refreshLocalProjects();
-}
-async function loadCommunityProjects() {
-  try {
-    const response = await fetch(new URL(COMMUNITY_INDEX_URL, document.baseURI));
-    const entries = response.ok ? await response.json() : [];
-    const projects = (Array.isArray(entries) ? entries : []).map((e) => ({
-      file: e.file, title: e.title, author: e.author, description: e.description || "",
-      submission_type: "movie", file_type: "astroproj"
-    }));
-    if (isCommunityDatabaseConfigured()) {
-      const dbRes = await communityDatabaseRequest(
-        "community_projects?select=id,title,author,description,project,video_data,submission_type,file_type,series_id,episode_title,creator_id&is_published=eq.true&order=created_at.desc&limit=100"
-      );
-      if (dbRes.ok) {
-        const dbProjects = await dbRes.json();
-        if (Array.isArray(dbProjects)) projects.unshift(...dbProjects);
-      } else {
-        const errText = (await dbRes.text()).trim();
-        throw new Error(`Supabase (${dbRes.status})${errText ? `: ${errText}` : ""}`);
-      }
-    }
-    communityGrid?.replaceChildren(...projects.map((p) => createProjectCard(p, {
-      isCommunity: true, onOpen: () => openCommunitySubmission(p)
-    })));
-    setHomeStatus(communityStatus, projects.length ? "" : "No submissions yet. Click Add submission to post a movie or series.");
-  } catch (error) { setHomeStatus(communityStatus, `Could not load submissions: ${error.message}`, true); }
-}
-async function openCommunityProject(project) {
-  try {
-    const file = project.project
-      ? new File([JSON.stringify(project.project)], `${project.id}.astroproj`, { type: "application/json" })
-      : new File([await (await fetch(new URL(`${COMMUNITY_PROJECTS_BASE_URL}${encodeURIComponent(project.file)}`, document.baseURI))).blob()], project.file, { type: "application/json" });
-    await loadProjectIntoEditor(await parseProjectFile(file), createProjectId(), project.title, true);
-  } catch (error) { setHomeStatus(communityStatus, `Could not open community project: ${error.message}`, true); }
-}
 function setSubmissionStatus(message, isError = false) {
   if (!submissionStatus) return; submissionStatus.textContent = message; submissionStatus.dataset.error = String(isError);
 }
@@ -1438,6 +840,7 @@ document.getElementById("cancelSubmissionBtn")?.addEventListener("click", () => 
 communitySubmissionForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
   const file = document.getElementById("submissionFileInput")?.files?.[0];
+  const logoFile = document.getElementById("submissionLogoInput")?.files?.[0];
   const title = document.getElementById("submissionTitleInput")?.value.trim() || "";
   const author = document.getElementById("submissionAuthorInput")?.value.trim() || "";
   const description = document.getElementById("submissionDescriptionInput")?.value.trim() || "";
@@ -1447,14 +850,24 @@ communitySubmissionForm?.addEventListener("submit", async (event) => {
   if (!isCommunityDatabaseConfigured()) return setSubmissionStatus("Website submissions are not configured yet.", true);
   if (submissionType === "series" && !currentAuthSession?.user) return setSubmissionStatus("You must sign in to create or add episodes to a series.", true);
   if (!file || file.size > COMMUNITY_PROJECT_MAX_BYTES) return setSubmissionStatus("Choose an .astroproj or .mp4 file smaller than 8 MB.", true);
+  if (logoFile && logoFile.size > 2 * 1024 * 1024) return setSubmissionStatus("Logo image must be smaller than 2 MB.", true);
 
   const fileType = (file.name.toLowerCase().endsWith(".mp4") || file.type === "video/mp4") ? "mp4" : "astroproj";
   if (submitProjectBtn) submitProjectBtn.disabled = true;
   setSubmissionStatus("Validating and submitting...");
   try {
-    let projectPayload = null; let videoDataUrl = null;
-    if (fileType === "astroproj") { await parseProjectFile(file); projectPayload = JSON.parse(await file.text()); }
-    else { videoDataUrl = await blobToDataUrl(file); }
+    let projectPayload = null;
+    let videoDataUrl = null;
+    let logoDataUrl = null;
+    if (fileType === "astroproj") {
+      await parseProjectFile(file);
+      projectPayload = JSON.parse(await file.text());
+    } else {
+      videoDataUrl = await blobToDataUrl(file);
+    }
+    if (logoFile) {
+      logoDataUrl = await blobToDataUrl(logoFile);
+    }
 
     const response = await fetch(`${communityDatabaseUrl}/rest/v1/community_projects`, {
       method: "POST",
@@ -1465,8 +878,14 @@ communitySubmissionForm?.addEventListener("submit", async (event) => {
         Prefer: "return=minimal"
       },
       body: JSON.stringify({
-        title, author, description, project: projectPayload, video_data: videoDataUrl,
-        submission_type: submissionType, file_type: fileType,
+        title,
+        author,
+        description,
+        project: projectPayload,
+        video_data: videoDataUrl,
+        logo_data: logoDataUrl,
+        submission_type: submissionType,
+        file_type: fileType,
         series_id: activeSeriesForEpisode?.id || null,
         episode_title: submissionType === "series" ? (episodeTitle || "Episode 1") : null,
         creator_id: currentAuthSession?.user?.id || null
@@ -1482,7 +901,6 @@ communitySubmissionForm?.addEventListener("submit", async (event) => {
   } catch (error) { setSubmissionStatus(`Could not submit: ${error.message}`, true); }
   finally { if (submitProjectBtn) submitProjectBtn.disabled = false; syncSubmissionTypeUI(); }
 });
-
 const submissionDetailPage = document.getElementById("submissionDetailPage");
 const closeDetailPageBtn = document.getElementById("closeDetailPageBtn");
 const detailLogoImg = document.getElementById("detailLogoImg");
@@ -1553,23 +971,3 @@ detailAddEpisodeBtn?.addEventListener("click", () => {
   closeSubmissionDetailPage();
   openAddEpisodeDialog(activeDetailProject);
 });
-
-
-document.getElementById("newProjectBtn")?.addEventListener("click", () => startNewProject());
-document.getElementById("backToProjectsBtn")?.addEventListener("click", returnToProjects);
-document.getElementById("renameActiveProjectBtn")?.addEventListener("click", async () => {
-  const name = window.prompt("Rename project", activeProjectName); if (!name || !name.trim()) return;
-  activeProjectName = name.trim(); updateProjectTitle(); await persistActiveProject(); await refreshLocalProjects();
-});
-document.getElementById("importProjectHomeBtn")?.addEventListener("click", () => document.getElementById("homeProjectInput")?.click());
-document.getElementById("homeProjectInput")?.addEventListener("change", async (event) => {
-  const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;
-  const project = await parseProjectFile(file);
-  await loadProjectIntoEditor(project, createProjectId(), file.name.replace(/\.astroproj$/i, "") || "Imported project");
-  await persistActiveProject(); await refreshLocalProjects();
-});
-document.getElementById("fpsInput")?.addEventListener("change", scheduleProjectSave);
-
-syncAuthUI();
-refreshLocalProjects();
-loadCommunityProjects();
