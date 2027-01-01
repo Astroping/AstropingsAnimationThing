@@ -91,6 +91,8 @@
 
   <dialog id="communitySubmissionDialog" class="export-dialog" aria-labelledby="communitySubmissionTitle">
     <form id="communitySubmissionForm" class="export-dialog-content">
+        <label for="submissionLogoInput">Show/movie logo (optional image, or leave blank for text)</label>
+        <input id="submissionLogoInput" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" />
       <h2 id="communitySubmissionTitle">Add submission</h2>
       <p id="submissionModeNote" class="export-note">Your submission will be reviewed before it appears in the public gallery. Do not include personal or sensitive information.</p>
 
@@ -273,9 +275,26 @@
       <canvas id="waveformCanvas" width="720" height="36" aria-label="Audio waveform timeline"></canvas>
     </div>
   </main>
+<aside id="submissionDetailPage" class="submission-detail-page" aria-hidden="true">
+  <div class="detail-backdrop"></div>
+  <div class="detail-content">
+    <button id="closeDetailPageBtn" class="detail-close-btn" type="button" aria-label="Back">← Back</button>
 
+    <div class="detail-hero">
+      <div class="detail-logo-wrap">
+        <img id="detailLogoImg" class="detail-logo-img" alt="" hidden />
+        <h2 id="detailTitleText" class="detail-title-text"></h2>
+      </div>
+      <p id="detailMeta" class="detail-meta"></p>
+      <p id="detailDescription" class="detail-description"></p>
+      <div class="detail-actions">
+        <button id="detailPlayBtn" class="detail-play-btn" type="button">▶ Watch</button>
+        <button id="detailAddEpisodeBtn" class="detail-secondary-btn" type="button" hidden>+ Add episode</button>
+      </div>
+    </div>
+  </div>
+</aside>
   <script src="community-config.js"></script>
   <script src="main.js"></script>
 </body>
 </html>
-```[cite: 2, 4]
