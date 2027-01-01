@@ -5,69 +5,140 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Astroping's Animation Thing</title>
     <link rel="stylesheet" href="style.css">
-      <link rel="icon" href="Logo.svg" type="image/svg+xml">
+    <link rel="icon" href="Logo.svg" type="image/svg+xml">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
 </head>
 <body>
-  <main id="homeView" class="home-view">
-    <header class="home-header">
-      <div>
-        <p class="eyebrow">ASTROPING'S ANIMATION THING</p>
-        <h1>Your animation studio</h1>
-        <p>Create, save, and revisit your animation projects.</p>
+  <main id="homeView" class="home-view has-sidebar">
+    <aside class="home-sidebar" aria-label="Workspace navigation">
+      <div class="sidebar-brand">
+        <p class="eyebrow">ASTROPING'S</p>
+        <strong>Animation Studio</strong>
       </div>
-      <div class="home-actions">
-        <button id="newProjectBtn" class="primary-button" type="button">
-          <i class="fa-solid fa-plus"></i> New project
+      <nav class="sidebar-nav" role="tablist">
+        <button id="tabMyProjectsBtn" class="sidebar-tab active" type="button" role="tab" aria-selected="true" aria-controls="panelMyProjects">
+          <i class="fa-solid fa-folder-open"></i> My projects
         </button>
-        <button id="importProjectHomeBtn" type="button">Import project</button>
-        <input id="homeProjectInput" type="file" accept=".astroproj,application/json" hidden>
+        <button id="tabSubmissionsBtn" class="sidebar-tab" type="button" role="tab" aria-selected="false" aria-controls="panelSubmissions">
+          <i class="fa-solid fa-film"></i> Submissions
+        </button>
+      </nav>
+      <div class="sidebar-account">
+        <p id="authStatusText" class="sidebar-account-status">Not signed in</p>
+        <button id="openAuthDialogBtn" type="button">Sign in</button>
+        <button id="signOutBtn" type="button" hidden>Sign out</button>
       </div>
-    </header>
+    </aside>
 
-    <section class="project-section" aria-labelledby="myProjectsHeading">
-      <div class="section-heading">
+    <div class="home-content">
+      <header class="home-header">
         <div>
-          <p class="eyebrow">YOUR WORKSPACE</p>
-          <h2 id="myProjectsHeading">My projects</h2>
+          <p class="eyebrow">ASTROPING'S ANIMATION THING</p>
+          <h1>Your animation studio</h1>
+          <p>Create, save, and revisit your animation projects.</p>
         </div>
-        <span id="projectCount" class="section-count"></span>
-      </div>
-      <p id="libraryStatus" class="section-status" role="status" aria-live="polite"></p>
-      <div id="projectGrid" class="project-grid"></div>
-    </section>
+        <div class="home-actions">
+          <button id="newProjectBtn" class="primary-button" type="button">
+            <i class="fa-solid fa-plus"></i> New project
+          </button>
+          <button id="importProjectHomeBtn" type="button">Import project</button>
+          <input id="homeProjectInput" type="file" accept=".astroproj,application/json" hidden>
+        </div>
+      </header>
 
-    <section class="project-section community-section" aria-labelledby="communityHeading">
-      <div class="section-heading">
-        <div>
-          <p class="eyebrow">MADE BY THE COMMUNITY</p>
-          <h2 id="communityHeading">Community projects</h2>
+      <section id="panelMyProjects" class="project-section" role="tabpanel" aria-labelledby="myProjectsHeading">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">YOUR WORKSPACE</p>
+            <h2 id="myProjectsHeading">My projects</h2>
+          </div>
+          <span id="projectCount" class="section-count"></span>
         </div>
-        <button id="openSubmissionDialogBtn" class="primary-button" type="button">Submit a project</button>
-      </div>
-      <p id="communityStatus" class="section-status" role="status" aria-live="polite">Loading community projects...</p>
-      <div id="communityGrid" class="project-grid"></div>
-    </section>
+        <p id="libraryStatus" class="section-status" role="status" aria-live="polite"></p>
+        <div id="projectGrid" class="project-grid"></div>
+      </section>
+
+      <section id="panelSubmissions" class="project-section community-section" role="tabpanel" aria-labelledby="communityHeading" hidden>
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">MADE BY THE COMMUNITY</p>
+            <h2 id="communityHeading">Submissions</h2>
+          </div>
+          <button id="openSubmissionDialogBtn" class="primary-button" type="button">Add submission</button>
+        </div>
+        <p id="communityStatus" class="section-status" role="status" aria-live="polite">Loading community projects...</p>
+        <div id="communityGrid" class="project-grid"></div>
+      </section>
+    </div>
   </main>
+
+  <dialog id="authDialog" class="export-dialog" aria-labelledby="authDialogTitle">
+    <form id="authForm" class="export-dialog-content">
+      <h2 id="authDialogTitle">Sign in to your account</h2>
+      <p class="export-note">Sign in to create Series and add new episodes. Movies can still be submitted without signing in.</p>
+      <label for="authEmailInput">Email</label>
+      <input id="authEmailInput" type="email" required autocomplete="email">
+      <label for="authPasswordInput">Password</label>
+      <input id="authPasswordInput" type="password" minlength="6" required autocomplete="current-password">
+      <p id="authErrorStatus" class="export-status" role="status" aria-live="polite"></p>
+      <div class="export-dialog-actions">
+        <button id="cancelAuthBtn" type="button">Cancel</button>
+        <button id="signUpBtn" type="button">Create account</button>
+        <button id="signInSubmitBtn" class="export-confirm-btn" type="submit">Sign in</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="communitySubmissionDialog" class="export-dialog" aria-labelledby="communitySubmissionTitle">
     <form id="communitySubmissionForm" class="export-dialog-content">
-      <h2 id="communitySubmissionTitle">Submit a community project</h2>
-      <p class="export-note">Your project will be reviewed before it appears in the public gallery. Do not include personal or sensitive information.</p>
-      <label for="submissionFileInput">Project file (.astroproj)</label>
-      <input class="SubmitFileBtn" id="submissionFileInput" type="file" accept=".astroproj,application/json" required>
-      <label for="submissionTitleInput">Project title</label>
+      <h2 id="communitySubmissionTitle">Add submission</h2>
+      <p id="submissionModeNote" class="export-note">Your submission will be reviewed before it appears in the public gallery. Do not include personal or sensitive information.</p>
+
+      <div id="submissionTypeRow">
+        <label for="submissionTypeInput">Submission type</label>
+        <select id="submissionTypeInput">
+          <option value="movie">Movie (1 file, no sign-in required)</option>
+          <option value="series">Series (Multiple episodes, sign-in required)</option>
+        </select>
+      </div>
+
+      <p id="seriesAuthWarning" class="export-status" data-error="true" hidden>
+        You must sign in to create a series. <button id="inlineSignInBtn" type="button" class="text-link" style="background:none;padding:0;">Sign in now</button>
+      </p>
+
+      <label for="submissionFileInput">File (.astroproj or .mp4)</label>
+      <input class="SubmitFileBtn" id="submissionFileInput" type="file" accept=".astroproj,application/json,.mp4,video/mp4" required>
+
+      <label id="submissionTitleLabel" for="submissionTitleInput">Title</label>
       <input id="submissionTitleInput" type="text" maxlength="80" required>
+
+      <div id="episodeTitleRow" hidden>
+        <label for="episodeTitleInput">Episode title (e.g. Episode 1: Pilot)</label>
+        <input id="episodeTitleInput" type="text" maxlength="80">
+      </div>
+
       <label for="submissionAuthorInput">Your name</label>
       <input id="submissionAuthorInput" type="text" maxlength="60" required>
+
       <label for="submissionDescriptionInput">Description (optional)</label>
       <textarea id="submissionDescriptionInput" maxlength="280" rows="3"></textarea>
+
       <p id="submissionStatus" class="export-status" role="status" aria-live="polite"></p>
       <div class="export-dialog-actions">
         <button id="cancelSubmissionBtn" type="button">Cancel</button>
         <button id="submitProjectBtn" class="export-confirm-btn" type="submit">Submit</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="videoPlayerDialog" class="export-dialog" aria-labelledby="videoPlayerTitle">
+    <div class="export-dialog-content">
+      <h2 id="videoPlayerTitle">Watch</h2>
+      <video id="communityVideoPlayer" controls style="width:100%;border-radius:8px;background:#000;"></video>
+      <div class="export-dialog-actions">
+        <button id="closeVideoPlayerBtn" type="button">Close</button>
+      </div>
+    </div>
   </dialog>
 
   <main id="editorView" class="editor-view" hidden>
@@ -80,130 +151,131 @@
       <button id="renameActiveProjectBtn" type="button">Rename</button>
     </header>
 
-  <div id="contextMenu" class="context-menu" hidden>
-    <button id="ctxDupBtn">Duplicate Frame</button>
-    <button id="ctxDelBtn">Delete Frame</button>
-  </div>
-
-  <button id="settingsBtn" class="settings-btn" title="Settings">
-    <i class="fa-solid fa-gear"></i>
-  </button>
-
-  <div id="settings-header" class="settings" hidden>
-    <span>Mode</span>
-    <div class="mode-toggle-group">
-      <button type="button" id="mode1Btn" class="mode-btn active">
-        Mode 1(Dark/Light Switch)
-      </button>
-      <button type="button" id="mode2Btn" class="mode-btn">
-        Mode 2 (BG color and text color)
-      </button>
-      <input type="color" id="bgColorPicker" value="#000000" title="Background Color" hidden>
-      <label for="bgColorPicker" hidden>Background Color</label>
-      <input type="color" id="textColorPicker" value="#ffffff" title="Text Color" hidden>
-      <label for="textColorPicker" hidden>Text Color</label>
-      <button class="close" id="closeSettingsBtn">&times;</button>
+    <div id="contextMenu" class="context-menu" hidden>
+      <button id="ctxDupBtn">Duplicate Frame</button>
+      <button id="ctxDelBtn">Delete Frame</button>
     </div>
-  </div>
 
-  <!-- Top Drawing Tools -->
-  <div class="toolbar">
-    <label id="penStabilizerControl" class="pen-stabilizer" hidden>Stabilizer <span id="penStabilizerValue">0%</span><input type="range" id="penStabilizer" min="0" max="100" value="0" title="Pen Rope Stabilizer" /></label>
-    <button id="penBtn" class="active">
-      <i class="fa-solid fa-pen"></i>
+    <button id="settingsBtn" class="settings-btn" title="Settings">
+      <i class="fa-solid fa-gear"></i>
     </button>
-    <button id="eraserBtn">
-      <i class="fa-solid fa-eraser"></i>
-    </button>
-    <button id="selectBtn" title="Select">
-      <i class="fa-solid fa-object-group"></i>
-    </button>
-    <button id="lassoBtn" title="Lasso Select" type="button">
-      <i class="fa-solid fa-draw-polygon"></i>
-    </button>
-    <input type="color" id="colorPicker" value="#111111" title="Brush Color" />
-    <label>Size<input type="range" id="brushSize" min="1" max="60" value="4" /></label>
-    <button id="onionBtn" class="active">
-      Onion Skin: ON
-    </button>
-    <button id="clearBtn" title="Clear Canvas">
-      <i class="fa-solid fa-trash"></i>
-    </button>
-    <button id="undoBtn" title="Undo">
-      <i class="fa-solid fa-undo"></i>
-    </button>
-    <button id="redoBtn" title="Redo">
-      <i class="fa-solid fa-redo"></i>
-    </button>
-    <button id="themeBtn" title="Toggle Theme">
-      <i class="fa-solid fa-moon"></i>
-    </button>
-  </div>
 
-  <!-- Drawing Stage -->
-  <div class="stage">
-    <canvas class="canvas" id="onionCanvas" width="1080" height="720"></canvas>
-    <canvas class="canvas" id="lassoCanvas" width="1080" height="720"></canvas>
-    <canvas class="canvas" id="drawCanvas" width="1080" height="720"></canvas>
-    <div id="brushCursor" hidden></div>
-    <div id="selectionBox" hidden></div>
-  </div>
-
-  <!-- Frame Actions & Playback -->
-  <div class="controls">
-    <button id="prevBtn">&lt; Prev</button>
-    <span id="frameIndicator">Frame 1 / 1</span>
-    <button id="nextBtn">Next &gt;</button>
-    <button id="exportBtn">Export Animation</button>
-    <button id="exportProjectBtn">Export Project</button>
-    <button id="importProjectBtn">Import Project</button>
-    <input type="file" id="projectInput" accept=".astroproj,application/json" hidden />
-    <button id="dupFrameBtn">Duplicate</button>
-    <button id="delFrameBtn">Delete</button>
-    <label>FPS <input type="number" id="fpsInput" min="1" max="60" value="12" /></label>
-    <button id="playBtn">Play</button>
-    <button id="audioUploadBtn"><i class="fa-solid fa-file-audio"></i> Upload Audio</button>
-    <input type="file" id="audioInput" accept="audio/*" hidden />
-    <span id="audioFileName">No audio</span>
-  </div>
-
-  <dialog id="exportDialog" class="export-dialog" aria-labelledby="exportDialogTitle">
-    <div class="export-dialog-content">
-      <h2 id="exportDialogTitle">Export Animation</h2>
-      <label for="exportFormatInput">File type</label>
-      <select id="exportFormatInput">
-        <option value="webm">WebM</option>
-        <option value="mp4">MP4</option>
-        <option value="gif">GIF</option>
-        <option value="mov">MOV</option>
-        <option value="mkv">MKV</option>
-        <option value="avi">AVI</option>
-      </select>
-      <label for="exportResolutionInput">Resolution</label>
-      <select id="exportResolutionInput">
-        <option value="source">Original (1080 x 720)</option>
-        <option value="720">720 wide</option>
-        <option value="480">480 wide</option>
-        <option value="360">360 wide</option>
-      </select>
-      <p class="export-note">Uses the current FPS setting. First export requires internet access to download the encoder (about 35 MB).</p>
-      <p id="exportStatus" class="export-status" role="status" aria-live="polite"></p>
-      <div class="export-dialog-actions">
-        <button type="button" id="cancelExportBtn">Cancel</button>
-        <button type="button" id="confirmExportBtn" class="export-confirm-btn">Export</button>
+    <div id="settings-header" class="settings" hidden>
+      <span>Mode</span>
+      <div class="mode-toggle-group">
+        <button type="button" id="mode1Btn" class="mode-btn active">
+          Mode 1(Dark/Light Switch)
+        </button>
+        <button type="button" id="mode2Btn" class="mode-btn">
+          Mode 2 (BG color and text color)
+        </button>
+        <input type="color" id="bgColorPicker" value="#000000" title="Background Color" hidden>
+        <label for="bgColorPicker" hidden>Background Color</label>
+        <input type="color" id="textColorPicker" value="#ffffff" title="Text Color" hidden>
+        <label for="textColorPicker" hidden>Text Color</label>
+        <button class="close" id="closeSettingsBtn">&times;</button>
       </div>
     </div>
-  </dialog>
 
-  <!-- Visible Horizontal Frame Timeline -->
-  <div class="timeline-wrapper">
-    <div id="layerTimelineBar" class="layer-timeline-bar"></div>
-    <div id="timelineStrip" class="timeline-strip"></div>
-    <canvas id="waveformCanvas" width="720" height="36" aria-label="Audio waveform timeline"></canvas>
-  </div>
+    <!-- Top Drawing Tools -->
+    <div class="toolbar">
+      <label id="penStabilizerControl" class="pen-stabilizer" hidden>Stabilizer <span id="penStabilizerValue">0%</span><input type="range" id="penStabilizer" min="0" max="100" value="0" title="Pen Rope Stabilizer" /></label>
+      <button id="penBtn" class="active">
+        <i class="fa-solid fa-pen"></i>
+      </button>
+      <button id="eraserBtn">
+        <i class="fa-solid fa-eraser"></i>
+      </button>
+      <button id="selectBtn" title="Select">
+        <i class="fa-solid fa-object-group"></i>
+      </button>
+      <button id="lassoBtn" title="Lasso Select" type="button">
+        <i class="fa-solid fa-draw-polygon"></i>
+      </button>
+      <input type="color" id="colorPicker" value="#111111" title="Brush Color" />
+      <label>Size<input type="range" id="brushSize" min="1" max="60" value="4" /></label>
+      <button id="onionBtn" class="active">
+        Onion Skin: ON
+      </button>
+      <button id="clearBtn" title="Clear Canvas">
+        <i class="fa-solid fa-trash"></i>
+      </button>
+      <button id="undoBtn" title="Undo">
+        <i class="fa-solid fa-undo"></i>
+      </button>
+      <button id="redoBtn" title="Redo">
+        <i class="fa-solid fa-redo"></i>
+      </button>
+      <button id="themeBtn" title="Toggle Theme">
+        <i class="fa-solid fa-moon"></i>
+      </button>
+    </div>
+
+    <!-- Drawing Stage -->
+    <div class="stage">
+      <canvas class="canvas" id="onionCanvas" width="1080" height="720"></canvas>
+      <canvas class="canvas" id="lassoCanvas" width="1080" height="720"></canvas>
+      <canvas class="canvas" id="drawCanvas" width="1080" height="720"></canvas>
+      <div id="brushCursor" hidden></div>
+      <div id="selectionBox" hidden></div>
+    </div>
+
+    <!-- Frame Actions & Playback -->
+    <div class="controls">
+      <button id="prevBtn">&lt; Prev</button>
+      <span id="frameIndicator">Frame 1 / 1</span>
+      <button id="nextBtn">Next &gt;</button>
+      <button id="exportBtn">Export Animation</button>
+      <button id="exportProjectBtn">Export Project</button>
+      <button id="importProjectBtn">Import Project</button>
+      <input type="file" id="projectInput" accept=".astroproj,application/json" hidden />
+      <button id="dupFrameBtn">Duplicate</button>
+      <button id="delFrameBtn">Delete</button>
+      <label>FPS <input type="number" id="fpsInput" min="1" max="60" value="12" /></label>
+      <button id="playBtn">Play</button>
+      <button id="audioUploadBtn"><i class="fa-solid fa-file-audio"></i> Upload Audio</button>
+      <input type="file" id="audioInput" accept="audio/*" hidden />
+      <span id="audioFileName">No audio</span>
+    </div>
+
+    <dialog id="exportDialog" class="export-dialog" aria-labelledby="exportDialogTitle">
+      <div class="export-dialog-content">
+        <h2 id="exportDialogTitle">Export Animation</h2>
+        <label for="exportFormatInput">File type</label>
+        <select id="exportFormatInput">
+          <option value="webm">WebM</option>
+          <option value="mp4">MP4</option>
+          <option value="gif">GIF</option>
+          <option value="mov">MOV</option>
+          <option value="mkv">MKV</option>
+          <option value="avi">AVI</option>
+        </select>
+        <label for="exportResolutionInput">Resolution</label>
+        <select id="exportResolutionInput">
+          <option value="source">Original (1080 x 720)</option>
+          <option value="720">720 wide</option>
+          <option value="480">480 wide</option>
+          <option value="360">360 wide</option>
+        </select>
+        <p class="export-note">Uses the current FPS setting. First export requires internet access to download the encoder (about 35 MB).</p>
+        <p id="exportStatus" class="export-status" role="status" aria-live="polite"></p>
+        <div class="export-dialog-actions">
+          <button type="button" id="cancelExportBtn">Cancel</button>
+          <button type="button" id="confirmExportBtn" class="export-confirm-btn">Export</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Visible Horizontal Frame Timeline -->
+    <div class="timeline-wrapper">
+      <div id="layerTimelineBar" class="layer-timeline-bar"></div>
+      <div id="timelineStrip" class="timeline-strip"></div>
+      <canvas id="waveformCanvas" width="720" height="36" aria-label="Audio waveform timeline"></canvas>
+    </div>
   </main>
 
-<script src="community-config.js"></script>
-<script src="main.js"></script>
+  <script src="community-config.js"></script>
+  <script src="main.js"></script>
 </body>
 </html>
+```[cite: 2, 4]
